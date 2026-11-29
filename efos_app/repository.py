@@ -14,7 +14,7 @@ import psycopg2
 from psycopg2 import errors as pg_errors
 from psycopg2.extras import Json
 from .db import Database
-from .errors import NotFoundError, ValidationError
+from .errors import ConflictError, NotFoundError, ValidationError
 from .logic import availability_summary, normalize_availability_windows
 from .models import (
     AvailabilityWindow,
@@ -891,6 +891,124 @@ class Repository:
                     )
         return removed
 
+    def restore_project_placeholder(self, project_id: str) -> int:
+        """Atomically clear every requirement attached to an ACTIVE Project.
+
+        The Project row itself, its Conditions, Tasks, and prerequisite
+        Projects are never deleted or state-changed. Deleting the junction rows
+        lets the database trigger restore ``resolution_conditions_unknown``;
+        this method never writes that flag directly. Per-dependency audit rows
+        and one aggregate restoration event are committed in the same
+        transaction, so any failure rolls the whole operation back.
+        """
+        project_id = as_uuid(project_id, "project id")
+        removed = 0
+        with self.db.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT name, current_state FROM public.projects "
+                    "WHERE id = %s::uuid FOR UPDATE",
+                    (project_id,),
+                )
+                row = cur.fetchone()
+                if not row: raise NotFoundError("The project no longer exists.")
+                name, current_state = row
+                if current_state != ProjectState.ACTIVE.value:
+                    raise ConflictError(
+                        "Only an active project can restore its dependency placeholder."
+                    )
+                cur.execute(
+                    """
+                    SELECT c.id, c.display_name
+                      FROM public.project_preconditions pp
+                      JOIN public.conditions c ON c.id = pp.condition_id
+                     WHERE pp.project_id = %s::uuid
+                     ORDER BY c.display_name, c.id
+                    """,
+                    (project_id,),
+                )
+                preconditions = list(cur.fetchall())
+                cur.execute(
+                    """
+                    SELECT pp.source_task_id, pp.source_project_id,
+                           COALESCE(t.name, p.name) AS source_name
+                      FROM public.project_prerequisites pp
+                      LEFT JOIN public.tasks t ON t.id = pp.source_task_id
+                      LEFT JOIN public.projects p ON p.id = pp.source_project_id
+                     WHERE pp.project_id = %s::uuid
+                     ORDER BY source_name, pp.source_task_id, pp.source_project_id
+                    """,
+                    (project_id,),
+                )
+                prerequisites = list(cur.fetchall())
+                target = NodeRef(NodeKind.PROJECT, project_id).key
+                for condition_id, condition_name in preconditions:
+                    cur.execute(
+                        "DELETE FROM public.project_preconditions "
+                        "WHERE project_id = %s::uuid AND condition_id = %s::uuid",
+                        (project_id, condition_id),
+                    )
+                    if not cur.rowcount: continue
+                    removed += 1
+                    _insert_event(
+                        cur,
+                        "dependency.removed",
+                        "project",
+                        project_id,
+                        f"Precondition detached: {condition_name} → {name}",
+                        {
+                            "dependency_type": "precondition",
+                            "source": NodeRef(NodeKind.CONDITION, str(condition_id)).key,
+                            "target": target,
+                            "reason": "placeholder restored",
+                        },
+                    )
+                for source_task_id, source_project_id, source_name in prerequisites:
+                    source = (
+                        NodeRef(NodeKind.TASK, str(source_task_id))
+                        if source_task_id
+                        else NodeRef(NodeKind.PROJECT, str(source_project_id))
+                    )
+                    cur.execute(
+                        """
+                        DELETE FROM public.project_prerequisites
+                         WHERE project_id = %s::uuid
+                           AND source_task_id IS NOT DISTINCT FROM %s::uuid
+                           AND source_project_id IS NOT DISTINCT FROM %s::uuid
+                        """,
+                        (project_id, source_task_id, source_project_id),
+                    )
+                    if not cur.rowcount: continue
+                    removed += 1
+                    _insert_event(
+                        cur,
+                        "dependency.removed",
+                        "project",
+                        project_id,
+                        f"Prerequisite detached: {source_name} → {name}",
+                        {
+                            "dependency_type": "prerequisite",
+                            "source": source.key,
+                            "target": target,
+                            "reason": "placeholder restored",
+                        },
+                    )
+                if removed:
+                    _insert_event(
+                        cur,
+                        "project.placeholder_restored",
+                        "project",
+                        project_id,
+                        f"Requirements cleared and placeholder restored: {name}",
+                        {
+                            "name": name,
+                            "preconditions_removed": len(preconditions),
+                            "prerequisites_removed": len(prerequisites),
+                            "dependencies_removed": removed,
+                        },
+                    )
+        return removed
+
     # -------------------------------------------------------------- recurrence
     def save_rule(
         self,
@@ -1674,8 +1792,9 @@ class Repository:
             "  Prerequisites: source task must be completed; source project must be resolved.\n"
             "  Tasks: current_state ∈ {ready, blocked, completed, deferred}.\n"
             "  Projects: current_state ∈ {active, stalled, shelved, resolved}.\n"
-            "  Status and resolution are conjunctive (AND) and derived automatically.\n"
-            "  projects.resolution_conditions_unknown=true blocks automated resolution.\n"
+            "  Task Status is derived automatically; Project eligibility is conjunctive\n"
+            "  (AND) but resolution requires explicit user confirmation.\n"
+            "  projects.resolution_conditions_unknown=true blocks resolution candidacy.\n"
             "  Temporal availability lives in task_availability_windows: no rows = 24/7;\n"
             "  it never changes Task status, Project resolution, schedule, or recurrence.\n"
             "  events is append-only; no UPDATE or DELETE is permitted."

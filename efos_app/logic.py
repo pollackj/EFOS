@@ -1,12 +1,14 @@
 """Pure domain logic for the explicit conjunctive dependency model.
 
 No Qt or database imports live here. The rules are deterministic and directly
-testable. Status and resolution are derived, never manually asserted:
+testable. Task Status is derived automatically; Project eligibility is derived
+but resolution is confirmed by the user, never asserted freely:
 
 * Preconditions are three-valued external facts; only TRUE clears the barrier.
 * Prerequisites are two-valued internal states; a source Task must be
   ``completed`` and a source Project must be ``resolved``.
-* An entity with no dependencies is satisfied by default.
+* An entity with no dependencies is satisfied by default. A Project without
+  defined requirements is not a resolution candidate.
 """
 from __future__ import annotations
 import calendar
@@ -16,7 +18,6 @@ from typing import Iterable
 from .errors import ConflictError, NotFoundError, ValidationError
 from .models import (
     AvailabilityWindow,
-    Edge,
     EdgeKind,
     EntityStatus,
     Evaluation,
@@ -231,10 +232,13 @@ def validate_new_entity_connection(snapshot: WorkspaceSnapshot, kind: NodeKind, 
 @dataclass(slots=True)
 class ReconcilePlan:
     task_targets: dict[str, TaskState] = field(default_factory=dict)
-    project_targets: dict[str, ProjectState] = field(default_factory=dict)
+    # Eligible Projects are never resolved automatically: the UI must ask the
+    # user whether the Project is actually finished in the real world.
+    project_resolution_candidates: set[str] = field(default_factory=set)
 
     @property
-    def empty(self) -> bool: return not self.task_targets and not self.project_targets
+    def empty(self) -> bool:
+        return not self.task_targets and not self.project_resolution_candidates
 
 def reconcile_plan(snapshot: WorkspaceSnapshot, evaluation: Evaluation) -> ReconcilePlan:
     plan = ReconcilePlan()
@@ -244,12 +248,12 @@ def reconcile_plan(snapshot: WorkspaceSnapshot, evaluation: Evaluation) -> Recon
         desired = TaskState.READY if status.ready else TaskState.BLOCKED
         if desired is not task.current_state: plan.task_targets[task.id] = desired
     for project in snapshot.projects.values():
-        # Automated resolution applies only to active projects. Stalled and
+        # Only active projects can become resolution candidates. Stalled and
         # shelved projects require an explicit administrative state change.
         if project.current_state is not ProjectState.ACTIVE: continue
         if project.resolution_conditions_unknown: continue
         status = evaluation.project_status(project.id)
-        if status.ready: plan.project_targets[project.id] = ProjectState.RESOLVED
+        if status.ready: plan.project_resolution_candidates.add(project.id)
     return plan
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ from ..errors import EFOSError
 from ..models import NodeRef
 from ..service import EFOSService, WorkspaceView
 from .graph import FlowScene, FlowView, LayoutStore
-from .inspector import InspectorPanel
+from .inspector import InspectorPanel, TemporalDrawer
 from .theme import fs
 from .widgets import InlineBanner, InspectorSplitter
 
@@ -31,7 +31,6 @@ class FlowWorkspace(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(max(8, fs(9)))
-
         self.banner = InlineBanner()
         self.banner.dismissed.connect(lambda: None)
         root.addWidget(self.banner)
@@ -46,15 +45,20 @@ class FlowWorkspace(QWidget):
         self.viewport = FlowView(self.scene)
         canvas_layout.addWidget(self.viewport, 1)
         splitter.addWidget(canvas_shell)
+
         self.inspector = InspectorPanel(service, docs=True)
         self.inspector.mutated.connect(self.mutated)
         self.inspector.toast_requested.connect(self.toast_requested)
         splitter.addWidget(self.inspector)
-        splitter.setSizes([900, 340])
+        splitter.setSizes([900, 360])
         splitter.setStretchFactor(0, 1)
         root.addWidget(splitter, 1)
         self.splitter = splitter
 
+        self.temporal_drawer = TemporalDrawer(service, self)
+        self.inspector.attach_temporal_drawer(self.temporal_drawer)
+        self.inspector.temporal_drawer_toggled.connect(lambda _open: self._position_temporal_drawer())
+        splitter.splitterMoved.connect(lambda *_args: self._position_temporal_drawer())
         self.scene.selection_changed.connect(self._selection_changed)
         self.scene.connect_requested.connect(self._connect)
         self.scene.edge_delete_requested.connect(self._disconnect)
@@ -77,7 +81,7 @@ class FlowWorkspace(QWidget):
         """Apply the startup auto-layout once, when Flow is first opened."""
         if not self._startup_layout_pending: return
         self._startup_layout_pending = False
-        if self._startup_auto_layout and self.scene.node_items: self._auto_layout()
+        if self._startup_auto_layout and self.scene.node_items: QTimer.singleShot(0, self._auto_layout)
 
     def refresh(self, view: WorkspaceView) -> None:
         had_nodes = bool(self._known_keys)
@@ -91,8 +95,7 @@ class FlowWorkspace(QWidget):
             def _restore_or_fit() -> None:
                 if self._pending_view_state is not None: self._apply_pending_view_state(clear=True)
                 elif preserved is not None: self.viewport.restore_view_state(preserved)
-                elif len(keys) <= 10: self.viewport.fit_content()
-                else: self.viewport.reset_view()
+                else: self.viewport.fit_content()
 
             QTimer.singleShot(30, _restore_or_fit)
         if self.inspector.ref is not None:
@@ -183,8 +186,26 @@ class FlowWorkspace(QWidget):
     def _auto_layout(self) -> None:
         self.scene.auto_layout()
         self.viewport.fit_content()
+        QTimer.singleShot(0, self.viewport.fit_content)
 
     def _status(self, message: str, level: str) -> None:
         if level == "error": self.banner.show_message(message, "error")
 
     def _banner_hint(self) -> None: return
+
+    def _position_temporal_drawer(self) -> None:
+        if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
+        self.temporal_drawer.adjustSize()
+        insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
+        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 8)
+        y = max(8, self.height() - self.temporal_drawer.height() - 8)
+        self.temporal_drawer.move(x, y)
+        if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        QTimer.singleShot(0, self._position_temporal_drawer)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._position_temporal_drawer()

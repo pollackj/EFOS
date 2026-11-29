@@ -59,6 +59,9 @@ class WorkspaceView:
     evaluation: Evaluation
     changes: list[StateChange] = field(default_factory=list)
     recommendation: Recommendation | None = None
+    # ACTIVE Projects whose defined requirements are all satisfied. They stay
+    # ACTIVE until the UI confirms that the Project is actually finished.
+    project_resolution_candidates: list[Project] = field(default_factory=list)
 
     def status_for(self, ref: NodeRef): return self.evaluation.for_ref(ref)
 
@@ -102,7 +105,10 @@ class EFOSService:
             failed: set[tuple[str, str]] = set()
             for _ in range(12):
                 plan = reconcile_plan(snapshot, evaluation)
-                if plan.empty: break
+                # Only Task status is reconciled automatically. Project
+                # resolution is a user-confirmed action, so an eligible
+                # Project must never be transitioned by this loop.
+                if not plan.task_targets: break
                 applied = False
                 for task_id, target in plan.task_targets.items():
                     if ("task", task_id) in failed: continue
@@ -129,38 +135,19 @@ class EFOSService:
                             target.value,
                         )
                     )
-                for project_id, target in plan.project_targets.items():
-                    if ("project", project_id) in failed: continue
-                    project = snapshot.projects[project_id]
-                    try:
-                        self.repo.transition_project(
-                            project_id,
-                            target,
-                            expected=project.current_state,
-                            reason="derived resolution",
-                        )
-                    except (ValidationError, NotFoundError) as exc:
-                        failed.add(("project", project_id))
-                        self._log_blocked(
-                            "project", project_id, project.name, target.value, exc
-                        )
-                        continue
-                    applied = True
-                    self._blocked_logged.discard(("project", project_id))
-                    changes.append(
-                        StateChange(
-                            NodeKind.PROJECT,
-                            project_id,
-                            project.name,
-                            project.current_state.value,
-                            target.value,
-                        )
-                    )
                 if not applied: break
                 snapshot = self.repo.snapshot()
                 evaluation = evaluate_workspace(snapshot)
+        plan = reconcile_plan(snapshot, evaluation)
+        candidates = [
+            snapshot.projects[project_id]
+            for project_id in sorted(
+                plan.project_resolution_candidates,
+                key=lambda pid: (snapshot.projects[pid].name.casefold(), pid),
+            )
+        ]
         recommendation = recommend(snapshot, evaluation)
-        return WorkspaceView(snapshot, evaluation, changes, recommendation)
+        return WorkspaceView(snapshot, evaluation, changes, recommendation, candidates)
 
     def refresh(self) -> WorkspaceView: return self.load_view(reconcile=True)
 
@@ -305,6 +292,72 @@ class EFOSService:
 
     def reactivate_project(self, project_id: str) -> None:
         self._project_to_active(project_id, ProjectState.STALLED, "reactivated")
+
+    def reopen_project(self, project_id: str) -> None:
+        view = self.load_view(reconcile=False)
+        project = view.snapshot.projects.get(project_id)
+        if not project: raise NotFoundError("The project no longer exists.")
+        if project.current_state is not ProjectState.RESOLVED:
+            raise ConflictError("Only resolved projects can be reopened.")
+        for condition_id in list(view.snapshot.preconditions_for(NodeRef(NodeKind.PROJECT, project_id))):
+            self.repo.remove_precondition(NodeKind.PROJECT, project_id, condition_id)
+        for source in list(view.snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project_id))):
+            self.repo.remove_prerequisite(NodeKind.PROJECT, project_id, source)
+        self.repo.transition_project(
+            project_id,
+            ProjectState.ACTIVE,
+            expected=project.current_state,
+            reason="reopened",
+        )
+        self.load_view()
+
+    # ------------------------------------------- project resolution confirmation
+    def confirm_project_resolution(self, project_id: str) -> None:
+        """Resolve a Project after the user confirms it is actually finished.
+
+        The caller must be reacting to a candidate from ``WorkspaceView``. The
+        Project is revalidated here so a stale dialog cannot resolve an entity
+        whose requirements or lifecycle changed in the meantime.
+        """
+        view = self.load_view(reconcile=False)
+        project = view.snapshot.projects.get(project_id)
+        if not project: raise NotFoundError("The project no longer exists.")
+        self._ensure_resolution_candidate(view, project)
+        validate_project_transition(project.current_state, ProjectState.RESOLVED)
+        self.repo.transition_project(
+            project_id,
+            ProjectState.RESOLVED,
+            expected=project.current_state,
+            reason="confirmed resolution",
+        )
+        # Reevaluate the whole workspace so downstream candidates appear.
+        self.load_view()
+
+    def decline_project_resolution(self, project_id: str) -> None:
+        """Keep a Project ACTIVE and restore its dependency placeholder.
+
+        Every Project precondition and prerequisite is removed atomically while
+        the underlying Conditions, Tasks, and Projects stay untouched. The
+        database trigger restores ``resolution_conditions_unknown = TRUE``.
+        """
+        view = self.load_view(reconcile=False)
+        project = view.snapshot.projects.get(project_id)
+        if not project: raise NotFoundError("The project no longer exists.")
+        self._ensure_resolution_candidate(view, project)
+        self.repo.restore_project_placeholder(project_id)
+        # Reevaluate the whole workspace after the requirements are cleared.
+        self.load_view()
+
+    def _ensure_resolution_candidate(self, view: WorkspaceView, project: Project) -> None:
+        if project.current_state is not ProjectState.ACTIVE:
+            raise ConflictError("Only active projects can be confirmed or declined.")
+        if project.resolution_conditions_unknown:
+            raise ConflictError("This project has no defined resolution requirements.")
+        if not view.evaluation.project_status(project.id).ready:
+            raise ConflictError(
+                "Every defined requirement must be satisfied before Project "
+                "resolution can be confirmed or declined."
+            )
 
     def _project_to_active(self, project_id: str, expected_state: ProjectState, reason: str) -> None:
         view = self.load_view(reconcile=False)

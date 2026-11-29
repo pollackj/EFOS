@@ -80,7 +80,8 @@ def seed(service: EFOSService) -> None:
     legacy_project = service.create_project("Legacy migration")
 
     # Attach prerequisites before preconditions so an intermediate, partially
-    # defined project cannot auto-resolve while the dependency set is assembled.
+    # defined project cannot become a resolution candidate while the dependency
+    # set is assembled.
     service.connect(NodeRef(NodeKind.TASK, publish), NodeRef(NodeKind.PROJECT, platform))
     service.connect(
         NodeRef(NodeKind.TASK, review), NodeRef(NodeKind.PROJECT, brand_project)

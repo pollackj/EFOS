@@ -81,12 +81,7 @@ class BaseDialog(QDialog):
 class CreateEntityDialog(BaseDialog):
     def __init__(self, kind: NodeKind, parent: QWidget | None = None):
         labels = {
-            NodeKind.TASK: (
-                "New task",
-                "Task",
-                "Tasks become Ready only when every precondition is TRUE and "
-                "every prerequisite source is complete.",
-            ),
+            NodeKind.TASK: ("New task", "Task", ""),
             NodeKind.PROJECT: (
                 "New project",
                 "Project",
@@ -116,9 +111,8 @@ class CreateEntityDialog(BaseDialog):
         )
         self.name_edit.setMinimumHeight(38)
         self.root.addWidget(self.name_edit)
-
         self.value_combo: QComboBox | None = None
-        self.recurring: QCheckBox | None = None
+
         if kind is NodeKind.CONDITION:
             value_label = QLabel("INITIAL VALUE")
             value_label.setProperty("role", "sectionTitle")
@@ -129,10 +123,7 @@ class CreateEntityDialog(BaseDialog):
             self.value_combo.addItem("TRUE", True)
             self.value_combo.setMinimumHeight(36)
             self.root.addWidget(self.value_combo)
-        elif kind is NodeKind.TASK:
-            self.recurring = GreenCheckBox("Recurring task")
-            self.root.addWidget(self.recurring)
-        else:
+        elif kind is NodeKind.PROJECT:
             hint = QLabel(
                 "Requirements Undefined is set automatically and drops when the first "
                 "precondition or prerequisite is attached."
@@ -175,9 +166,83 @@ class CreateEntityDialog(BaseDialog):
         data = {"name": self.name_edit.text().strip()}
         if self.kind is NodeKind.CONDITION and self.value_combo:
             data["evaluation_state"] = self.value_combo.currentData()
-        if self.kind is NodeKind.TASK:
-            data["is_recurring"] = bool(self.recurring and self.recurring.isChecked())
         return data
+
+class ProjectResolutionDialog(BaseDialog):
+    """Ask whether an eligible Project is actually finished in the real world.
+
+    EFOS has already established that every requirement currently defined for
+    the Project is satisfied. The open question is whether more unrecorded work
+    remains. ``choice`` is ``True`` for Yes, ``False`` for No, and ``None`` when
+    the dialog was dismissed without a decision.
+    """
+
+    def __init__(
+        self,
+        project_name: str,
+        *,
+        requirement_count: int = 0,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(
+            parent,
+            "Project finished?",
+            f"All currently defined requirements for “{project_name}” are satisfied.",
+            580,
+        )
+        self.project_name = project_name
+        self.requirement_count = requirement_count
+        self.choice: bool | None = None
+
+        count_text = (
+            f"{requirement_count} defined "
+            f"{'requirement is' if requirement_count == 1 else 'requirements are'} satisfied."
+            if requirement_count
+            else "Every defined requirement is satisfied."
+        )
+        detail = QLabel(
+            f"{count_text} EFOS did not resolve this Project automatically because "
+            "additional real-world work may not be recorded yet."
+        )
+        detail.setProperty("role", "muted")
+        detail.setWordWrap(True)
+        self.root.addWidget(detail)
+
+        yes_note = QLabel("Yes — the Project is finished. Resolve it now.")
+        yes_note.setWordWrap(True)
+        self.root.addWidget(yes_note)
+        no_note = QLabel(
+            "No — the Project is not finished. Keep it Active and restore its "
+            "placeholder so additional requirements can be attached. Existing "
+            "Conditions, Tasks, and prerequisite Projects are left untouched."
+        )
+        no_note.setProperty("role", "muted")
+        no_note.setWordWrap(True)
+        self.root.addWidget(no_note)
+
+        self.root.addSpacing(4)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.no_button = QPushButton("No")
+        self.no_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.no_button.setAutoDefault(False)
+        self.no_button.clicked.connect(self._choose_no)
+        buttons.addWidget(self.no_button)
+        self.yes_button = QPushButton("Yes")
+        self.yes_button.setProperty("variant", "primary")
+        self.yes_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.yes_button.setAutoDefault(False)
+        self.yes_button.clicked.connect(self._choose_yes)
+        buttons.addWidget(self.yes_button)
+        self.root.addLayout(buttons)
+
+    def _choose_yes(self) -> None:
+        self.choice = True
+        self.accept()
+
+    def _choose_no(self) -> None:
+        self.choice = False
+        self.reject()
 
 class RecurrenceDialog(BaseDialog):
     """Google Calendar-style recurrence editor mapped to task_recurrence_rules."""

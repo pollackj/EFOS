@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
@@ -27,7 +26,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsScene, QGraphicsView)
 
 from ..formatting import fmt_datetime
-from ..logic import condition_truth_label, gate_summary
+from ..logic import condition_truth_label
 from ..models import (
     Condition,
     Edge,
@@ -38,11 +37,10 @@ from ..models import (
     ProjectState,
     Task,
     TaskState,
-    WorkspaceSnapshot,
 )
 from ..service import WorkspaceView
 from .icons import draw_icon
-from .theme import c, fs, rgba, state_color
+from .theme import c, fs, state_color
 
 NODE_WIDTH = 252.0
 NODE_HEIGHT = 124.0
@@ -208,8 +206,19 @@ class FlowNodeItem(QGraphicsObject):
         )
 
     def _dependency_text(self) -> str:
-        pre = len(self.snapshot.preconditions_for(self.ref))
-        req = len(self.snapshot.prerequisites_for(self.ref))
+        pre = sum(
+            1
+            for cid in self.snapshot.preconditions_for(self.ref)
+            if self.evaluation.condition_value(cid) is not True
+        )
+        req = 0
+        for source in self.snapshot.prerequisites_for(self.ref):
+            if source.kind is NodeKind.TASK:
+                task = self.snapshot.tasks.get(source.id)
+                if task is None or task.current_state is not TaskState.COMPLETED: req += 1
+            elif source.kind is NodeKind.PROJECT:
+                project = self.snapshot.projects.get(source.id)
+                if project is None or project.current_state is not ProjectState.RESOLVED: req += 1
         return f"{pre} precondition{'s' if pre != 1 else ''} · {req} prerequisite{'s' if req != 1 else ''}"
 
     def _subtitle(self) -> str:

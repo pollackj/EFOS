@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import datetime
 from PyQt6.QtCore import QByteArray, QEvent, QTimer, Qt
-from PyQt6.QtGui import QAction, QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -18,17 +18,16 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..config import (APP_DISPLAY_NAME, APP_VERSION, AppConfig, load_ui_state, save_ui_state)
+from ..config import APP_DISPLAY_NAME, APP_VERSION, AppConfig, load_ui_state, save_ui_state
 from ..errors import EFOSError
-from ..models import ConnectionStatus, NodeKind, NodeRef, PriorityItem
+from ..models import ConnectionStatus, NodeKind, NodeRef, Project
 from ..scheduler import BackgroundScheduler
 from ..service import EFOSService, WorkspaceView
 from ..workers import ConnectionProbeWorker
 from .calendar_page import CalendarPage
 from .chat_page import ChatPage
 from .dashboard import DashboardPage, OverviewPage
-from .dialogs import CreateEntityDialog, RecurrenceDialog
-from .flow_page import FlowWorkspace
+from .dialogs import CreateEntityDialog, ProjectResolutionDialog
 from .graph import LayoutStore
 from .icons import brand_pixmap, icon
 from .registry_page import RegistryPage
@@ -43,7 +42,7 @@ from .theme import (
     set_font_scale,
     set_theme_value as apply_theme_value,
 )
-from .widgets import (Badge, BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toast)
+from .widgets import Badge, BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toast
 
 PAGE_META = [
     ("OVERVIEW", "Workspace snapshot", "Your current endeavors at a glance"),
@@ -171,6 +170,7 @@ class MainWindow(QMainWindow):
         set_font_scale(self._font_scale)
         self._settings_dialog = None
         self._applying_width = False
+        self._processing_resolution_candidates = False
         app = QApplication.instance()
         if app is not None: apply_theme(app, value=self._theme_value, font_scale=self._font_scale)
         self._build_window()
@@ -232,7 +232,7 @@ class MainWindow(QMainWindow):
         border_frame.setStyleSheet(
             f"""
             #GlobalBorderChassis {{
-                border: 1px solid {c('border_hi')};
+                border: 1px solid #3A3D42;
                 border-radius: 4px;
                 background-color: {c('bg')};
             }}
@@ -429,13 +429,6 @@ class MainWindow(QMainWindow):
         self.db_meta = QLabel(self.config.db_display)
         self.db_meta.setStyleSheet(f"color: {c('muted')}; font-size: {fs(9)}px;")
         layout.addWidget(self.db_meta)
-        separator = QFrame()
-        separator.setFixedSize(1, 12)
-        separator.setStyleSheet(f"background: {c('border')};")
-        layout.addWidget(separator)
-        self.footer_counts = QLabel("0 tasks · 0 projects · 0 conditions")
-        self.footer_counts.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
-        layout.addWidget(self.footer_counts)
         layout.addStretch(1)
         self.footer_version = QLabel(f"EFOS {APP_VERSION} · explicit dependency model")
         self.footer_version.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px; letter-spacing: 0.3px;")
@@ -482,6 +475,16 @@ class MainWindow(QMainWindow):
             )
             self.show_toast(str(exc), "error")
             return
+        self._apply_view(view, initial=initial, message=message)
+        self._process_project_resolution_candidates()
+
+    def _apply_view(
+        self,
+        view: WorkspaceView,
+        *,
+        initial: bool = False,
+        message: str | None = None,
+    ) -> None:
         self.view = view
         for page in self.pages:
             try: page.refresh(view)
@@ -489,10 +492,6 @@ class MainWindow(QMainWindow):
                 self.show_toast(f"{type(exc).__name__}: {exc}", "error")
         snapshot = view.snapshot
         self.header_links.setText(f"{snapshot.count_edges()} LINKS")
-        self.footer_counts.setText(
-            f"{len(snapshot.tasks)} tasks · {len(snapshot.projects)} projects · "
-            f"{len(snapshot.conditions)} conditions"
-        )
         self.focus_card.set_recommendation(view.recommendation)
         self._apply_connection(ConnectionStatus(True, self.config.db_host, self.config.db_port, self.config.db_name))
         if message: self.show_toast(message, "success")
@@ -500,6 +499,85 @@ class MainWindow(QMainWindow):
             labels = ", ".join(change.name for change in view.changes[:2])
             suffix = "…" if len(view.changes) > 2 else ""
             self.show_toast(f"Dependency update · {labels}{suffix}", "info")
+
+    # ------------------------------------------- project resolution prompts
+    def _process_project_resolution_candidates(self) -> None:
+        """Central confirmation gate used by every refresh path.
+
+        Candidates are handled one at a time. Each decision is committed and the
+        workspace reloaded before the next prompt, so a newly satisfied
+        downstream Project is presented in turn. Confirming resolves the
+        Project; declining clears its requirements and restores the placeholder.
+        Either decision removes it from the candidate set, which bounds the
+        loop. The explicit cap guards against an unexpected database state.
+        """
+        if self._processing_resolution_candidates: return
+        self._processing_resolution_candidates = True
+        processed: set[str] = set()
+        try:
+            for _ in range(100):
+                candidate = next(
+                    (
+                        project
+                        for project in (
+                            self.view.project_resolution_candidates
+                            if self.view is not None
+                            else []
+                        )
+                        if project.id not in processed
+                    ),
+                    None,
+                )
+                if candidate is None: return
+                processed.add(candidate.id)
+                decision = self._prompt_project_resolution(candidate)
+                # Dismissing the dialog is not a decision; stop this pass so it
+                # can be asked again on the next refresh.
+                if decision is None: return
+                try:
+                    if decision: self.service.confirm_project_resolution(candidate.id)
+                    else: self.service.decline_project_resolution(candidate.id)
+                except EFOSError as exc:
+                    self.show_toast(str(exc), "error")
+                    return
+                try: view = self.service.load_view()
+                except EFOSError as exc:
+                    self._apply_connection(
+                        ConnectionStatus(
+                            False,
+                            self.config.db_host,
+                            self.config.db_port,
+                            self.config.db_name,
+                            str(exc),
+                        )
+                    )
+                    self.show_toast(str(exc), "error")
+                    return
+                self._apply_view(view)
+                if decision:
+                    self.show_toast(f"Project resolved · {candidate.name}", "success")
+                else:
+                    self.show_toast(f"Requirements cleared · {candidate.name}", "info")
+        finally:
+            self._processing_resolution_candidates = False
+
+    def _prompt_project_resolution(self, project: Project) -> bool | None:
+        status = (
+            self.view.evaluation.project_status(project.id)
+            if self.view is not None
+            else None
+        )
+        dialog = ProjectResolutionDialog(
+            project.name,
+            requirement_count=status.total if status is not None else 0,
+            parent=self,
+        )
+        result = dialog.exec()
+        if dialog.choice is not None: return dialog.choice
+        # Accepting without a recorded button choice (for example a test double
+        # that only returns the dialog result) means Yes; dismissing means no
+        # decision at all.
+        return True if result else None
 
     def _apply_connection(self, status: ConnectionStatus) -> None:
         self.db_dot.set_color(c("green") if status.connected else c("red"))
@@ -538,6 +616,8 @@ class MainWindow(QMainWindow):
         fired = [item for item in results if item[2] == "reset"]
         blocked = [item for item in results if item[2] == "blocked by dependencies"]
         if not results and not changes: return
+        # Every scheduler refresh flows through refresh_all(), so its candidate
+        # gate runs like every other refresh path.
         if fired: self.refresh_all(message=f"Recurrence reset · {', '.join(item[1] for item in fired)}")
         elif changes:
             names = ", ".join(change.name for change in changes[:2])
@@ -610,34 +690,21 @@ class MainWindow(QMainWindow):
         if not dialog.exec(): return
         values = dialog.values()
         try:
-            if kind is NodeKind.TASK:
-                new_id = self.service.create_task(values["name"])
-                if values.get("is_recurring"):
-                    recurrence = RecurrenceDialog(None, self)
-                    if recurrence.exec() and not recurrence.values()["removed"]:
-                        rule = recurrence.values()
-                        self.service.save_rule(
-                            new_id,
-                            frequency=rule["frequency"],
-                            interval=rule["interval"],
-                            by_day=rule["by_day"],
-                            by_month_day=rule["by_month_day"],
-                            occurrence_count=rule["occurrence_count"],
-                            until_date=rule["until_date"],
-                            reset_hour=rule["reset_hour"],
-                            reset_minute=rule["reset_minute"],
-                        )
+            if kind is NodeKind.TASK: new_id = self.service.create_task(values["name"])
             elif kind is NodeKind.PROJECT: new_id = self.service.create_project(values["name"])
             else:
-                new_id = self.service.create_condition(
-                    values["name"],
-                    evaluation_state=values.get("evaluation_state"),
-                )
+                new_id = self.service.create_condition(values["name"], evaluation_state=values.get("evaluation_state"))
         except EFOSError as exc:
             self.show_toast(str(exc), "error")
             return
+        on_flow = (
+            self.stack.currentIndex() == 1
+            and self.dashboard.stack.currentIndex() == 1
+        )
         self.refresh_all()
-        self.open_node(NodeRef(kind, new_id))
+        ref = NodeRef(kind, new_id)
+        if on_flow: self.dashboard.select_flow(ref)
+        else: self.open_node(ref)
         self.show_toast(f"{kind.label} created", "success")
 
     def show_toast(self, message: str, level: str = "success") -> None: self.toast.notify(message, level)
@@ -866,7 +933,7 @@ class MainWindow(QMainWindow):
     def _clamp_inspector_width(value) -> int:  # type: ignore[no-untyped-def]
         try: width = int(value)
         except (TypeError, ValueError): width = 360
-        return max(300, min(420, width))
+        return max(360, min(420, width))
 
     def _inspector_splitters(self) -> list:
         splitters = []
@@ -877,7 +944,7 @@ class MainWindow(QMainWindow):
         registry = getattr(self, "registry", None)
         splitters.append(getattr(registry, "splitter", None))
         # Assistant's right-hand "Query the workspace" pane is the fourth
-        # Inspector-width surface and must follow the same 300–420 px preset.
+        # Inspector-width surface and must follow the same 360–420 px preset.
         chat = getattr(self, "chat", None)
         splitters.append(getattr(chat, "splitter", None))
         return [splitter for splitter in splitters if splitter is not None]

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..errors import EFOSError
-from ..models import ChatMessage, NodeRef
+from ..models import ChatMessage
 from ..rag_service import PRIORITY_PROMPT, ChatAnswer, RagPipeline
 from ..service import EFOSService, WorkspaceView
 from .dialogs import CustomQueryDialog, confirm_dialog
@@ -84,7 +84,7 @@ class ChatPage(QWidget):
         # Assistant uses the same shell as Dashboard and Registry: 24 px page
         # padding, one compact toolbar row, then a 20 px-gutter two-pane
         # splitter. The right "Query the workspace" pane is the fourth
-        # Inspector-width surface (300–420 px) and shares the rounded card
+        # Inspector-width surface (360–420 px) and shares the rounded card
         # styling instead of bleeding into the window edge.
         root = QVBoxLayout(self)
         page_margins(root)
@@ -178,8 +178,8 @@ class ChatPage(QWidget):
         panel.setProperty("card", True)
         panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         # The splitter owns the width; these bounds mirror the Inspector's
-        # 300–420 px interactive range.
-        panel.setMinimumWidth(300)
+        # 360–420 px interactive range.
+        panel.setMinimumWidth(360)
         panel.setMaximumWidth(420)
         outer = QVBoxLayout(panel)
         outer.setContentsMargins(0, 0, 0, 0)

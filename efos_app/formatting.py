@@ -48,12 +48,17 @@ def state_tone(state: TaskState | ProjectState | None) -> str:
 def kind_label(kind: NodeKind) -> str: return kind.label
 
 def schedule_span(task) -> str:  # type: ignore[no-untyped-def]
-    """The Task's scheduled block only; recurrence is presented separately."""
+    """Unified schedule readout: recurrence pattern + time window, or date + time window."""
+    rule = getattr(task, "recurrence", None)
+    if rule is not None:
+        return (
+            f"{rule.summary()} · {rule.reset_hour:02d}:{rule.reset_minute:02d} – "
+            f"{rule.end_hour:02d}:{rule.end_minute:02d}"
+        )
     if not task.scheduled_start or not task.scheduled_end: return "Unscheduled"
     if task.scheduled_start.date() == task.scheduled_end.date():
-        span = f"{fmt_datetime(task.scheduled_start)} – {fmt_time(task.scheduled_end)}"
-    else: span = f"{fmt_datetime(task.scheduled_start)} – {fmt_datetime(task.scheduled_end)}"
-    return span
+        return f"{fmt_datetime(task.scheduled_start)} – {fmt_time(task.scheduled_end)}"
+    return f"{fmt_datetime(task.scheduled_start)} – {fmt_datetime(task.scheduled_end)}"
 
 def recurrence_span(task) -> str:  # type: ignore[no-untyped-def]
     rule = getattr(task, "recurrence", None)

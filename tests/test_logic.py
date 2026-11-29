@@ -88,7 +88,7 @@ def test_project_prerequisite_requires_resolved_source():
     assert evaluate_workspace(snapshot).project_status("p").ready is True
 
 
-def test_unknown_project_blocks_automated_resolution():
+def test_unknown_project_is_not_a_resolution_candidate():
     condition = Condition("c", "Ready", evaluation_state=True)
     project = Project("p", "Project", resolution_conditions_unknown=True)
     snapshot = WorkspaceSnapshot(
@@ -98,10 +98,60 @@ def test_unknown_project_blocks_automated_resolution():
     evaluation = evaluate_workspace(snapshot)
     assert evaluation.project_status("p").ready is True
     plan = reconcile_plan(snapshot, evaluation)
-    assert plan.empty  # undefined requirements block automation
+    assert plan.empty  # undefined requirements never produce a candidate
     project.resolution_conditions_unknown = False
     plan = reconcile_plan(snapshot, evaluate_workspace(snapshot))
-    assert plan.project_targets["p"] is ProjectState.RESOLVED
+    assert plan.project_resolution_candidates == {"p"}
+    assert plan.task_targets == {}
+    assert plan.empty is False
+
+
+def test_project_resolution_candidate_requires_active_satisfied_requirements():
+    condition = Condition("c", "Ready", evaluation_state=True)
+    snapshot = WorkspaceSnapshot(
+        conditions={"c": condition},
+        projects={"p": Project("p", "Project", resolution_conditions_unknown=False)},
+    )
+    snapshot.project_preconditions = {"p": {"c"}}
+    assert reconcile_plan(
+        snapshot, evaluate_workspace(snapshot)
+    ).project_resolution_candidates == {"p"}
+
+    # Unsatisfied requirements never produce a candidate.
+    condition.evaluation_state = False
+    assert not reconcile_plan(
+        snapshot, evaluate_workspace(snapshot)
+    ).project_resolution_candidates
+    condition.evaluation_state = None
+    assert not reconcile_plan(
+        snapshot, evaluate_workspace(snapshot)
+    ).project_resolution_candidates
+
+    # Only ACTIVE Projects are candidates; stalled and shelved stay excluded.
+    condition.evaluation_state = True
+    for state in (ProjectState.STALLED, ProjectState.SHELVED):
+        snapshot.projects["p"].current_state = state
+        assert not reconcile_plan(
+            snapshot, evaluate_workspace(snapshot)
+        ).project_resolution_candidates
+    snapshot.projects["p"].current_state = ProjectState.ACTIVE
+    assert reconcile_plan(
+        snapshot, evaluate_workspace(snapshot)
+    ).project_resolution_candidates == {"p"}
+
+
+def test_task_reconciliation_still_happens_alongside_project_candidates():
+    snapshot = WorkspaceSnapshot(
+        tasks={"t": Task("t", "Ready task", current_state=TaskState.BLOCKED)},
+        conditions={"c": Condition("c", "Ready", evaluation_state=True)},
+        projects={
+            "p": Project("p", "Project", resolution_conditions_unknown=False)
+        },
+    )
+    snapshot.project_preconditions = {"p": {"c"}}
+    plan = reconcile_plan(snapshot, evaluate_workspace(snapshot))
+    assert plan.task_targets == {"t": TaskState.READY}
+    assert plan.project_resolution_candidates == {"p"}
 
 
 def test_cycle_prevention_and_flat_connections():

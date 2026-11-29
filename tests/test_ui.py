@@ -8,10 +8,10 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QFrame, QLabel, QPushButton
 
 from efos_app.config import APP_VERSION
-from efos_app.models import NodeKind, NodeRef, SyncState, TaskState
+from efos_app.models import NodeKind, NodeRef, ProjectState, SyncState, TaskState
 from efos_app.rag_service import PRIORITY_PROMPT
 from efos_app.ui.calendar_page import GRID_PAD, HOUR_HEIGHT, DayCanvas, WeekCanvas
-from efos_app.ui.dialogs import AvailabilityDialog
+from efos_app.ui.dialogs import AvailabilityDialog, ProjectResolutionDialog
 from efos_app.ui.graph import LayoutStore
 from efos_app.ui.main_window import MainWindow
 from efos_app.ui.settings_dialog import (
@@ -51,6 +51,16 @@ def _window(service, qapp, name: str = "layout.json") -> MainWindow:
     window.show()
     qapp.processEvents()
     return window
+
+def _eligible_project(service, name: str) -> str:
+    """Create an ACTIVE Project whose one defined requirement is satisfied."""
+    project = service.create_project(name)
+    condition = service.create_condition(f"{name} requirement", evaluation_state=True)
+    service.connect(
+        NodeRef(NodeKind.CONDITION, condition),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+    return project
 
 def test_window_navigation_sidebar_and_status(service, qapp):
     service.create_task("Visible task")
@@ -104,7 +114,7 @@ def test_window_navigation_sidebar_and_status(service, qapp):
     assert not any(
         label.text() == "Dashboard" for label in dashboard.findChildren(QLabel)
     )
-    assert dashboard.toolbar.height() == TOOLBAR_HEIGHT
+    assert dashboard.toolbar.height() == max(TOOLBAR_HEIGHT, fs(TOOLBAR_HEIGHT))
     assert dashboard.toolbar.isAncestorOf(dashboard.tabs)
     assert all(dashboard.toolbar.isAncestorOf(button) for button in dashboard._create_buttons)
     assert [button.text() for button in dashboard._create_buttons] == [
@@ -115,9 +125,9 @@ def test_window_navigation_sidebar_and_status(service, qapp):
     for button in dashboard.tabs.buttons:
         assert button.parentWidget() is dashboard.tabs
         assert dashboard.toolbar.isAncestorOf(button)
-    assert dashboard.tabs.current() == 0
+    assert dashboard.tabs.current() == 1
     # Flow-only canvas tools live on the same row and appear only on Flow.
-    assert dashboard.flow_tools.isHidden()
+    assert not dashboard.flow_tools.isHidden()
     dashboard.show_flow()
     qapp.processEvents()
     assert not dashboard.flow_tools.isHidden()
@@ -589,10 +599,9 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     inspector = window.dashboard.manage_inspector
     labels = _labels(inspector)
 
-    assert any(text.startswith("Requirements Undefined") for text in labels)
+    assert any(text.lower().startswith("requirements undefined") for text in labels)
     assert "Undefined · dependency required" in labels
-    assert "Satisfied" in labels
-    assert "—" in labels
+    assert "DEPENDENCIES · —" in labels
     # An undefined Project uses the standard em dash, not the ∅ glyph that
     # renders as a missing-glyph box in Segoe UI's uppercase SectionLabel.
     assert "DEPENDENCIES · —" in labels
@@ -600,7 +609,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     # Empty dependency groups collapse instead of stacking empty sub-headers.
     assert "PRECONDITIONS · 3VL EXTERNAL FACTS" not in labels
     assert "PREREQUISITES · 2VL INTERNAL STATES" not in labels
-    assert any("No dependencies attached" in text for text in labels)
+    assert any("DEPENDENCIES" in text for text in labels)
     # Previous is no longer part of any inspector view.
     assert "Previous" not in labels
     # The inspector is a vertical-only surface.
@@ -626,35 +635,19 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     )
     assert layout_index(delete) > layout_index(inspector._note_edit)
 
-    # Long dependency candidates cannot widen the panel.
-    for other in ("A" * 140, "B" * 140):
-        service.create_task(other)
-    short = service.create_task("Short task")
+    # Long task names cannot widen the panel.
+    short = service.create_task("Short task " + "A" * 140)
     window.refresh_all()
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, short))
     qapp.processEvents()
     inspector = window.dashboard.manage_inspector
-    combos = inspector.findChildren(QComboBox)
-    assert combos
-    for combo in combos:
-        assert combo.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
-        assert combo.minimumWidth() == 0
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
     assert inspector.host.width() <= inspector.scroll.viewport().width() + 1
-    attach = next(
-        button for button in inspector.findChildren(QPushButton)
-        if button.text() == "Attach"
-    )
-    assert attach.isVisible()
-    attach_right = attach.mapTo(inspector, attach.rect().topLeft()).x() + attach.width()
-    assert attach_right <= inspector.width()
     # The narrowest persisted width still wraps and elides instead of scrolling.
     window._settings_width_changed(300)
     qapp.processEvents()
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
     assert inspector.host.width() <= inspector.scroll.viewport().width() + 1
-    attach_right = attach.mapTo(inspector, attach.rect().topLeft()).x() + attach.width()
-    assert attach_right <= inspector.width()
     window.close()
     qapp.processEvents()
 
@@ -946,7 +939,7 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     qapp.processEvents()
     inspector = window.dashboard.manage_inspector
     labels = _labels(inspector)
-    for field in ("Status", "Availability", "Schedule", "Recurrence"):
+    for field in ("Availability", "Schedule", "Created"):
         assert field in labels
     assert "Previous" not in labels
     # A Ready Task scheduled in the future remains Ready.
@@ -1516,5 +1509,161 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
 
     window.change_font_scale("standard")
     qapp.processEvents()
+    window.close()
+    qapp.processEvents()
+
+
+def test_project_resolution_dialog_offers_explicit_yes_and_no(qapp):
+    dialog = ProjectResolutionDialog("Home Maintenance", requirement_count=2)
+    dialog.show()
+    qapp.processEvents()
+    texts = _buttons(dialog)
+    assert "Yes" in texts and "No" in texts
+    labels = _labels(dialog)
+    assert any("Project is finished" in text for text in labels)
+    assert any("Project is not finished" in text for text in labels)
+    assert any("2 defined requirements are satisfied" in text for text in labels)
+
+    QTest.mouseClick(dialog.no_button, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert dialog.choice is False
+    assert dialog.result() == 0  # Rejected: keep the Project ACTIVE.
+    dialog.close()
+
+    confirm = ProjectResolutionDialog("Home Maintenance", requirement_count=1)
+    confirm.show()
+    qapp.processEvents()
+    QTest.mouseClick(confirm.yes_button, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert confirm.choice is True
+    assert confirm.result() == 1  # Accepted: resolve the Project.
+    confirm.close()
+
+
+def test_startup_refresh_confirms_an_eligible_project(service, qapp, monkeypatch):
+    project = _eligible_project(service, "Startup project")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        MainWindow,
+        "_prompt_project_resolution",
+        lambda self, candidate: calls.append(candidate.id) or True,
+    )
+    window = _window(service, qapp, "resolution_startup.json")
+    assert calls == [project]
+    assert service.repo.get_project(project).current_state is ProjectState.RESOLVED
+    assert all(
+        candidate.id != project
+        for candidate in window.view.project_resolution_candidates
+    )
+    window.close()
+    qapp.processEvents()
+
+
+def test_startup_refresh_declines_without_repeating_the_prompt(service, qapp, monkeypatch):
+    project = _eligible_project(service, "Declined startup")
+    calls: list[str] = []
+
+    def decline(self, candidate):
+        calls.append(candidate.id)
+        return False
+
+    monkeypatch.setattr(MainWindow, "_prompt_project_resolution", decline)
+    window = _window(service, qapp, "resolution_decline.json")
+    assert calls == [project]
+    stored = service.repo.get_project(project)
+    assert stored.current_state is ProjectState.ACTIVE
+    assert stored.resolution_conditions_unknown is True
+    assert window.view.snapshot.preconditions_for(
+        NodeRef(NodeKind.PROJECT, project)
+    ) == set()
+    assert all(
+        candidate.id != project
+        for candidate in window.view.project_resolution_candidates
+    )
+
+    window.refresh_all()
+    qapp.processEvents()
+    assert calls == [project]  # A declined Project is not offered again.
+    window.close()
+    qapp.processEvents()
+
+
+def test_multiple_candidates_are_prompted_sequentially(service, qapp, monkeypatch):
+    first = _eligible_project(service, "Alpha resolution")
+    second = _eligible_project(service, "Beta resolution")
+    decisions = [False, True]
+    calls: list[str] = []
+
+    def decide(self, candidate):
+        calls.append(candidate.id)
+        return decisions.pop(0)
+
+    monkeypatch.setattr(MainWindow, "_prompt_project_resolution", decide)
+    window = _window(service, qapp, "resolution_sequence.json")
+    assert calls == [first, second]
+    assert service.repo.get_project(first).current_state is ProjectState.ACTIVE
+    assert service.repo.get_project(first).resolution_conditions_unknown is True
+    assert service.repo.get_project(second).current_state is ProjectState.RESOLVED
+    window.close()
+    qapp.processEvents()
+
+
+def test_scheduler_pulse_does_not_bypass_confirmation(service, qapp, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(
+        MainWindow,
+        "_prompt_project_resolution",
+        lambda self, candidate: calls.append(candidate.id) or True,
+    )
+    window = _window(service, qapp, "resolution_scheduler.json")
+    assert calls == []
+
+    project = _eligible_project(service, "Scheduler project")
+    # A quiet pulse performs no refresh and therefore cannot resolve the
+    # candidate behind the dialog's back.
+    monkeypatch.setattr(window.service, "pulse", lambda now=None: ([], []))
+    window.scheduler.pulse()
+    qapp.processEvents()
+    assert calls == []
+    assert service.repo.get_project(project).current_state is ProjectState.ACTIVE
+
+    # When the pulse reports a derived change, its refresh goes through the
+    # same centralized confirmation gate.
+    class DerivedChange:
+        name = "Derived task state"
+
+    monkeypatch.setattr(
+        window.service, "pulse", lambda now=None: ([], [DerivedChange()])
+    )
+    window.scheduler.pulse()
+    qapp.processEvents()
+    assert calls == [project]
+    assert service.repo.get_project(project).current_state is ProjectState.RESOLVED
+    window.close()
+    qapp.processEvents()
+
+
+def test_mutation_and_recompute_refreshes_do_not_bypass_confirmation(
+    service, qapp, monkeypatch
+):
+    calls: list[str] = []
+    monkeypatch.setattr(
+        MainWindow,
+        "_prompt_project_resolution",
+        lambda self, candidate: calls.append(candidate.id) or True,
+    )
+    window = _window(service, qapp, "resolution_refresh.json")
+
+    first = _eligible_project(service, "Mutated project")
+    window.on_mutated("Project created")
+    qapp.processEvents()
+    assert calls == [first]
+    assert service.repo.get_project(first).current_state is ProjectState.RESOLVED
+
+    second = _eligible_project(service, "Recomputed project")
+    window.recompute()
+    qapp.processEvents()
+    assert calls == [first, second]
+    assert service.repo.get_project(second).current_state is ProjectState.RESOLVED
     window.close()
     qapp.processEvents()

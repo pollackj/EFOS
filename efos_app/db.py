@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import re
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Iterator, Sequence
 import psycopg2
 from psycopg2 import errors as pg_errors
@@ -26,7 +25,6 @@ from psycopg2.extras import RealDictCursor
 from .config import AppConfig, DbProfile, SCHEMA_VERSION, resource_path
 from .errors import (
     DatabaseConnectionError,
-    EFOSError,
     ProvisioningRequiredError,
     ReadOnlyQueryError,
     SchemaValidationError,

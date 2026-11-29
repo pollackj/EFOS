@@ -97,33 +97,50 @@ def test_prerequisite_source_states(service):
     assert view.snapshot.tasks[source].current_state is TaskState.READY
     assert view.snapshot.tasks[target].current_state is TaskState.BLOCKED
 
-def test_project_unknown_flag_and_auto_resolution(service):
+def _eligible_project(service, name: str = "Eligible") -> tuple[str, str]:
+    """Create an ACTIVE Project with one satisfied precondition."""
+    project = service.create_project(name)
+    condition = service.create_condition(f"{name} requirement", evaluation_state=True)
+    service.connect(
+        NodeRef(NodeKind.CONDITION, condition),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+    return project, condition
+
+
+def test_project_unknown_flag_and_resolution_candidate(service):
     project = service.create_project("Launch")
     view = service.load_view()
     assert view.snapshot.projects[project].resolution_conditions_unknown is True
     assert view.snapshot.projects[project].current_state is ProjectState.ACTIVE
+    assert view.project_resolution_candidates == []
 
     condition = service.create_condition("Approved", evaluation_state=False)
     service.connect(NodeRef(NodeKind.CONDITION, condition), NodeRef(NodeKind.PROJECT, project))
     view = service.load_view()
     assert view.snapshot.projects[project].resolution_conditions_unknown is False
     assert view.snapshot.projects[project].current_state is ProjectState.ACTIVE
+    assert view.project_resolution_candidates == []
 
     service.set_condition_value(condition, True)
     view = service.load_view()
-    assert view.snapshot.projects[project].current_state is ProjectState.RESOLVED
+    assert view.snapshot.projects[project].current_state is ProjectState.ACTIVE
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [project]
+    assert view.evaluation.project_status(project).ready is True
 
-def test_shelved_and_stalled_projects_do_not_auto_resolve(service):
+def test_shelved_and_stalled_projects_are_candidates_only_when_active(service):
     condition = service.create_condition("Ready", evaluation_state=True)
     shelved = service.create_project("Shelved")
     service.shelve_project(shelved)
     service.connect(NodeRef(NodeKind.CONDITION, condition), NodeRef(NodeKind.PROJECT, shelved))
     view = service.load_view()
     assert view.snapshot.projects[shelved].current_state is ProjectState.SHELVED
+    assert view.project_resolution_candidates == []
 
     service.unshelve_project(shelved)
     view = service.load_view()
-    assert view.snapshot.projects[shelved].current_state is ProjectState.RESOLVED
+    assert view.snapshot.projects[shelved].current_state is ProjectState.ACTIVE
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [shelved]
 
     second = service.create_condition("Second", evaluation_state=True)
     stalled = service.create_project("Stalled")
@@ -131,11 +148,224 @@ def test_shelved_and_stalled_projects_do_not_auto_resolve(service):
     service.connect(NodeRef(NodeKind.CONDITION, second), NodeRef(NodeKind.PROJECT, stalled))
     view = service.load_view()
     assert view.snapshot.projects[stalled].current_state is ProjectState.STALLED
+    assert all(candidate.id != stalled for candidate in view.project_resolution_candidates)
     service.reactivate_project(stalled)
-    assert (
-        service.load_view().snapshot.projects[stalled].current_state
-        is ProjectState.RESOLVED
+    view = service.load_view()
+    assert view.snapshot.projects[stalled].current_state is ProjectState.ACTIVE
+    assert {candidate.id for candidate in view.project_resolution_candidates} == {
+        shelved,
+        stalled,
+    }
+
+
+def test_confirm_project_resolution_transitions_and_reevaluates_downstream(service):
+    project, _ = _eligible_project(service, "Upstream project")
+    downstream = service.create_project("Downstream project")
+    service.connect(
+        NodeRef(NodeKind.PROJECT, project),
+        NodeRef(NodeKind.PROJECT, downstream),
     )
+    task = service.create_task("After upstream")
+    service.connect(NodeRef(NodeKind.PROJECT, project), NodeRef(NodeKind.TASK, task))
+
+    view = service.load_view()
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [project]
+    assert view.snapshot.projects[project].current_state is ProjectState.ACTIVE
+    assert view.snapshot.tasks[task].current_state is TaskState.BLOCKED
+
+    service.confirm_project_resolution(project)
+    view = service.load_view()
+    assert view.snapshot.projects[project].current_state is ProjectState.RESOLVED
+    assert view.snapshot.tasks[task].current_state is TaskState.READY
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [downstream]
+
+    events = service.repo.list_events(limit=1000)
+    assert any(
+        event["event_type"] == "project.state_changed"
+        and str(event["entity_id"]) == project
+        and event["details"].get("reason") == "confirmed resolution"
+        for event in events
+    )
+
+
+def test_decline_project_resolution_restores_placeholder_without_touching_entities(service):
+    project, condition = _eligible_project(service, "Home Maintenance")
+    source_task = service.create_task("Clean refrigerator")
+    service.complete_task(source_task)
+    service.connect(
+        NodeRef(NodeKind.TASK, source_task),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+    upstream, _ = _eligible_project(service, "Upstream requirement")
+    service.confirm_project_resolution(upstream)
+    service.connect(
+        NodeRef(NodeKind.PROJECT, upstream),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+
+    view = service.load_view()
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [project]
+
+    service.decline_project_resolution(project)
+    view = service.load_view()
+    stored = view.snapshot.projects[project]
+    assert stored.current_state is ProjectState.ACTIVE
+    assert stored.resolution_conditions_unknown is True
+    assert view.snapshot.preconditions_for(NodeRef(NodeKind.PROJECT, project)) == set()
+    assert view.snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project)) == set()
+    assert all(candidate.id != project for candidate in view.project_resolution_candidates)
+
+    # The underlying entities survive with their states and names intact.
+    assert service.repo.get_condition(condition).evaluation_state is True
+    assert service.repo.get_condition(condition).display_name == "Home Maintenance requirement"
+    assert service.repo.get_task(source_task).current_state is TaskState.COMPLETED
+    assert service.repo.get_task(source_task).name == "Clean refrigerator"
+    assert service.repo.get_project(upstream).current_state is ProjectState.RESOLVED
+    assert service.repo.get_project(upstream).name == "Upstream requirement"
+
+
+def test_decline_project_resolution_records_dependency_and_aggregate_events(service):
+    project, _ = _eligible_project(service, "Event project")
+    task = service.create_task("Completed prerequisite")
+    service.complete_task(task)
+    service.connect(
+        NodeRef(NodeKind.TASK, task),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+
+    service.decline_project_resolution(project)
+    events = service.repo.list_events(limit=1000)
+    removed = [
+        event
+        for event in events
+        if event["event_type"] == "dependency.removed"
+        and str(event["entity_id"]) == project
+    ]
+    assert len(removed) == 2
+    assert {event["details"]["dependency_type"] for event in removed} == {
+        "precondition",
+        "prerequisite",
+    }
+    aggregate = [
+        event
+        for event in events
+        if event["event_type"] == "project.placeholder_restored"
+        and str(event["entity_id"]) == project
+    ]
+    assert len(aggregate) == 1
+    assert aggregate[0]["details"]["dependencies_removed"] == 2
+    assert aggregate[0]["details"]["preconditions_removed"] == 1
+    assert aggregate[0]["details"]["prerequisites_removed"] == 1
+
+
+def test_restore_project_placeholder_rolls_back_completely(service, monkeypatch):
+    import efos_app.repository as repository_module
+
+    project, condition = _eligible_project(service, "Atomic project")
+    task = service.create_task("Atomic prerequisite")
+    service.complete_task(task)
+    service.connect(
+        NodeRef(NodeKind.TASK, task),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+
+    original = repository_module._insert_event
+
+    def fail_on_aggregate(cur, event_type, *args, **kwargs):
+        if event_type == "project.placeholder_restored":
+            raise RuntimeError("forced aggregate event failure")
+        return original(cur, event_type, *args, **kwargs)
+
+    monkeypatch.setattr(repository_module, "_insert_event", fail_on_aggregate)
+    with pytest.raises(RuntimeError):
+        service.repo.restore_project_placeholder(project)
+
+    # The junction deletes, trigger updates, and per-dependency events all
+    # rolled back; no partial placeholder state remains.
+    stored = service.repo.get_project(project)
+    assert stored.current_state is ProjectState.ACTIVE
+    assert stored.resolution_conditions_unknown is False
+    view = service.load_view(reconcile=False)
+    assert view.snapshot.preconditions_for(NodeRef(NodeKind.PROJECT, project)) == {condition}
+    assert view.snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project)) == {
+        NodeRef(NodeKind.TASK, task)
+    }
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [project]
+    events = service.repo.list_events(limit=1000)
+    assert not any(
+        event["event_type"] == "project.placeholder_restored"
+        and str(event["entity_id"]) == project
+        for event in events
+    )
+
+
+def test_resolution_operations_require_an_eligible_candidate(service):
+    project = service.create_project("Undefined project")
+    with pytest.raises(ConflictError):
+        service.confirm_project_resolution(project)
+    with pytest.raises(ConflictError):
+        service.decline_project_resolution(project)
+
+    condition = service.create_condition("Gate", evaluation_state=False)
+    service.connect(
+        NodeRef(NodeKind.CONDITION, condition),
+        NodeRef(NodeKind.PROJECT, project),
+    )
+    with pytest.raises(ConflictError):
+        service.confirm_project_resolution(project)
+    with pytest.raises(ConflictError):
+        service.decline_project_resolution(project)
+
+    service.set_condition_value(condition, True)
+    service.confirm_project_resolution(project)
+    assert service.repo.get_project(project).current_state is ProjectState.RESOLVED
+    with pytest.raises(ConflictError):
+        service.decline_project_resolution(project)
+
+    missing = str(uuid.uuid4())
+    with pytest.raises(NotFoundError):
+        service.confirm_project_resolution(missing)
+    with pytest.raises(NotFoundError):
+        service.decline_project_resolution(missing)
+
+
+def test_multiple_project_candidates_remain_independent(service):
+    first, _ = _eligible_project(service, "Alpha project")
+    second, _ = _eligible_project(service, "Beta project")
+    view = service.load_view()
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [
+        first,
+        second,
+    ]
+
+    service.decline_project_resolution(first)
+    view = service.load_view()
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [second]
+    assert service.repo.get_project(first).current_state is ProjectState.ACTIVE
+
+    service.confirm_project_resolution(second)
+    assert service.repo.get_project(second).current_state is ProjectState.RESOLVED
+
+
+def test_placeholder_restoration_reevaluates_the_workspace(service):
+    project, _ = _eligible_project(service, "Declined project")
+    remaining, _ = _eligible_project(service, "Remaining project")
+    dependent = service.create_task("Depends on declined project")
+    service.connect(
+        NodeRef(NodeKind.PROJECT, project),
+        NodeRef(NodeKind.TASK, dependent),
+    )
+    view = service.load_view()
+    assert view.snapshot.tasks[dependent].current_state is TaskState.BLOCKED
+
+    service.decline_project_resolution(project)
+    view = service.load_view()
+    stored = view.snapshot.projects[project]
+    assert stored.current_state is ProjectState.ACTIVE
+    assert stored.resolution_conditions_unknown is True
+    assert view.evaluation.project_status(project).total == 0
+    assert view.snapshot.tasks[dependent].current_state is TaskState.BLOCKED
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [remaining]
 
 
 def test_database_rejects_forced_resolution(service):
@@ -508,12 +738,18 @@ def test_availability_does_not_change_status_completion_or_resolution(service):
     service.complete_task(task)
     assert service.load_view().snapshot.tasks[task].current_state is TaskState.COMPLETED
 
-    # ...or Project resolution through a prerequisite Task.
+    # ...or Project resolution through a prerequisite Task. Availability does
+    # not prevent the Project from becoming a confirmation candidate, and it
+    # does not prevent confirmed resolution.
     project = service.create_project("Resolve despite closed hours")
     source = service.create_task("Source task with closed hours")
     service.save_task_availability(source, [AvailabilityWindow(6, 0, 60)])
     service.connect(NodeRef(NodeKind.TASK, source), NodeRef(NodeKind.PROJECT, project))
     service.complete_task(source)
+    view = service.load_view()
+    assert view.snapshot.projects[project].current_state is ProjectState.ACTIVE
+    assert [candidate.id for candidate in view.project_resolution_candidates] == [project]
+    service.confirm_project_resolution(project)
     assert (
         service.load_view().snapshot.projects[project].current_state
         is ProjectState.RESOLVED

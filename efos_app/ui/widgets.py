@@ -1,6 +1,5 @@
 """Reusable UI primitives with live dark/light palette support."""
 from __future__ import annotations
-from datetime import datetime
 from PyQt6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
@@ -25,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .icons import brand_pixmap, dotted_line_pixmap, icon
-from .theme import c, display_font, fs, rgba, ui_font
+from .theme import c, display_font, fs, rgba
 
 # ---------------------------------------------------------------------------
 # Unified two-pane page shell geometry
@@ -59,7 +58,7 @@ def configure_pane_splitter(splitter) -> None:  # type: ignore[no-untyped-def]
 class InspectorSplitter(QSplitter):
     """Two-pane splitter that keeps the Inspector/Query pane at a fixed width.
 
-    The persisted 300–420 px width is stored on the splitter, so a page that is
+    The persisted 360–420 px width is stored on the splitter, so a page that is
     created hidden still opens with the right pane size the first time it is
     shown, and window resizes grow the main pane instead of the Inspector. A
     user drag updates the width through the main window's ``splitterMoved``
@@ -242,8 +241,7 @@ class SectionHeader(QWidget):
             subtitle_label.setProperty("role", "muted")
             subtitle_label.setWordWrap(True)
             text_col.addWidget(subtitle_label)
-        layout.addLayout(text_col)
-        layout.addStretch(1)
+        layout.addLayout(text_col, 1)
         if action is not None: layout.addWidget(action)
 
 class MetricCard(Card):
@@ -258,7 +256,7 @@ class MetricCard(Card):
     ):
         super().__init__(parent)
         self.setMinimumHeight(124)
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
         tone = c(tone_key)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 15)

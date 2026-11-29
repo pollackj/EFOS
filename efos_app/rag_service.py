@@ -16,7 +16,7 @@ from typing import Any, Iterable
 from uuid import UUID
 import requests
 from .config import AppConfig
-from .errors import ExternalServiceError, ReadOnlyQueryError
+from .errors import ExternalServiceError
 from .service import EFOSService, WorkspaceView
 
 PRIORITY_PROMPT = "What should my top 3 priorities be?"

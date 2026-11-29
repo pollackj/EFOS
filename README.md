@@ -45,9 +45,10 @@ is required at runtime.
 - **Four-view calendar** — Day, Week, Month, and Schedule layouts over local
   tasks plus the incremental Google Calendar cache.
 - **Explicit dependency engine** — conjunctive three-valued preconditions,
-  two-valued internal prerequisites, automatic derivation, and database-level
-  bypass prevention. Temporal availability is a separate model and never
-  changes Task Status or Project resolution.
+  two-valued internal prerequisites, automatic Task derivation, user-confirmed
+  Project resolution, and database-level bypass prevention. Temporal
+  availability is a separate model and never changes Task Status or Project
+  resolution.
 - **Append-only audit ledger** — `public.events` rejects UPDATE and DELETE and
   survives entity deletion.
 - **Background scheduler** — 60-second QTimer pulse runs idempotent recurrence
@@ -191,17 +192,50 @@ any dependency trigger.
 - **Prerequisite** — internal 2VL state. A source Task counts only when
   `completed`; a source Project only when `resolved`.
 - Tasks are `ready` iff every attached precondition is TRUE and every
-  prerequisite source satisfies its state. Projects resolve the same way.
-- Zero dependencies means the execution criteria are satisfied by default.
-- Status and resolution are derived. There is no manual override.
-- New projects begin with `resolution_conditions_unknown = TRUE`; automated
-  resolution is blocked until a dependency is attached and the flag drops.
+  prerequisite source satisfies its state. Projects use the same conjunctive
+  requirement evaluation.
+- Zero dependencies means the execution criteria are satisfied by default for
+  a Task. A Project, by contrast, starts with undefined requirements and is not
+  eligible for resolution until at least one requirement is attached.
+- Task Status is derived automatically. Project eligibility is derived, but
+  resolution requires explicit user confirmation.
+- New projects begin with `resolution_conditions_unknown = TRUE`; Project
+  resolution candidates are suppressed until a dependency is attached and the
+  flag drops.
 - Removing a dependency deletes only the mapping row, leaves the source record
   untouched, re-evaluates every downstream target, and appends an audit event
   in the same transaction.
 - Temporal availability is not a dependency. A Task can be `ready` while its
   availability window is closed, and a `blocked` Task can be inside its
   availability window.
+
+### Project resolution confirmation
+
+When an ACTIVE Project has defined requirements and every one is satisfied,
+EFOS marks it as a resolution candidate and asks whether the Project is actually
+finished:
+
+- **Yes** — the Project is finished. EFOS applies the validated
+  `ACTIVE → RESOLVED` transition through the existing Project state machine,
+  records the normal `project.state_changed` event, and reevaluates the
+  workspace so downstream Tasks and Projects see the new `resolved` source.
+- **No** — the Project is not finished. EFOS keeps it ACTIVE and restores its
+  dependency placeholder by deleting every Project precondition and prerequisite
+  in one transaction. The underlying Conditions, Tasks, and prerequisite
+  Projects are neither deleted nor state-changed. The database triggers restore
+  `resolution_conditions_unknown = TRUE`; the operation records one
+  `dependency.removed` event per mapping row plus one aggregate
+  `project.placeholder_restored` event.
+
+Candidates are presented one at a time and the workspace is reevaluated after
+each decision, so resolving one Project can surface the next. A confirmed
+Project leaves the candidate set because it becomes RESOLVED; a declined Project
+leaves it because its requirements were reset and the unknown flag is TRUE.
+Only ACTIVE Projects are candidates — STALLED and SHELVED Projects remain
+excluded, and reactivating them produces a candidate rather than an automatic
+resolution. Every refresh path — startup, ordinary refresh, mutation,
+recompute, and a scheduler-triggered refresh — runs through the same
+confirmation gate.
 
 ### Temporal availability
 
@@ -287,8 +321,10 @@ completed.
   dependency health.
 - **Dashboard → Manage** — the toolbar title reads **Active Workspace**. Create,
   rename, inspect, schedule, configure availability, attach dependencies,
-  defer/reopen, shelve/unshelve, toggle Conditions, and write notes. The
-  Inspector width is draggable between 300 and 420 px.
+  defer/reopen, shelve/unshelve, toggle Conditions, and write notes. When a
+  Project's defined requirements are all satisfied, a Yes/No dialog asks whether
+  the Project is actually finished. The Inspector width is draggable between
+  300 and 420 px.
 - **Dashboard → Flow** — the toolbar title reads **Dependency Canvas**. Drag from
   a node's right-hand port. Wheel zooms; middle-drag pans; double-click an edge
   or press Delete to remove a dependency. The inspector includes the current
@@ -330,10 +366,17 @@ The suite creates and drops disposable PostgreSQL databases (`efos_test_*`,
   2.0.0 → 2.1.0 migration with data preservation
 - all supported Task and Project states
 - conjunctive preconditions, FALSE/NULL handling, prerequisite completion gates,
-  and project resolution
+  and Project resolution candidate detection
+- Project resolution confirmation: Yes resolves through the validated state
+  machine; No atomically clears the Project's preconditions and prerequisites,
+  preserves the underlying entities, lets the trigger restore
+  `resolution_conditions_unknown = TRUE`, and reevaluates downstream work
 - database rejection of forced Ready/resolution transitions
-- unknown-requirement blocking
-- dependency removal cascade, transactional events, append-only enforcement
+- unknown-requirement blocking and exclusion of STALLED/SHELVED Projects
+- dependency removal cascade, transactional events, append-only enforcement,
+  and complete rollback when placeholder restoration fails
+- sequential startup, refresh, recompute, and scheduler candidate prompts
+  without a repeated prompt after declining
 - temporal availability: 24/7 default, custom weekday windows, multiple daily
   windows, cross-midnight normalization, persistence/edit/clear, and proof that
   availability never changes Status, completion, or Project resolution

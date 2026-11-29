@@ -16,15 +16,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..formatting import fmt_relative, schedule_span, truncate
+from ..formatting import schedule_span, truncate
 from ..logic import availability_summary
 from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .flow_page import FlowWorkspace
 from .graph import LayoutStore
 from .icons import icon
-from .inspector import InspectorPanel
-from .theme import c, display_font, fs, rgba, state_color
+from .inspector import InspectorPanel, TemporalDrawer
+from .theme import c, display_font, fs, rgba
 from .widgets import (
     Badge,
     Card,
@@ -125,7 +125,16 @@ class OverviewPage(QWidget):
             (task for task in active if task.has_schedule),
             key=lambda task: task.scheduled_start or datetime.max,
         )
-        self.content.addWidget(self._hero(ready=len(ready), active=len(active), projects=len(open_projects)))
+        completed_tasks = sum(1 for task in snapshot.tasks.values() if task.current_state is TaskState.COMPLETED)
+        resolved_projects = sum(1 for project in projects if project.current_state is ProjectState.RESOLVED)
+        self.content.addWidget(
+            self._hero(
+                ready=len(ready),
+                active=len(active),
+                completed=completed_tasks,
+                resolved=resolved_projects,
+            )
+        )
         self.content.addLayout(self._metrics(view, ready, open_projects, stalled, scheduled))
         if not snapshot.tasks and not snapshot.projects and not snapshot.conditions:
             self.content.addWidget(self._empty())
@@ -147,7 +156,7 @@ class OverviewPage(QWidget):
         self.content.addStretch(1)
 
     # ------------------------------------------------------------------ hero
-    def _hero(self, *, ready: int, active: int, projects: int) -> QWidget:
+    def _hero(self, *, ready: int, active: int, completed: int, resolved: int) -> QWidget:
         hero = QFrame()
         hero.setObjectName("HeroCard")
         hero.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -171,28 +180,27 @@ class OverviewPage(QWidget):
             f"font-size: {fs(29)}px; font-weight: 650;"
         )
         left.addWidget(title)
-        description = QLabel("Task status and Project resolution is based on satisfying preconditions and prerequisites. ")
+        description = QLabel("Task status and Project resolution is based on satisfying preconditions and prerequisites.")
         description.setStyleSheet(f"color: {c('muted')}; font-size: {fs(12)}px;")
         description.setWordWrap(True)
         left.addWidget(description)
         left.addSpacing(6)
         stats = QHBoxLayout()
-        stats.setSpacing(22)
+        stats.setSpacing(28)
         for value, label, tone in (
-            (str(ready), "ready now", "green"),
-            (str(active), "active tasks", "task"),
-            (str(projects), "open projects", "project"),
+            (str(completed), "tasks completed", "task"),
+            (str(resolved), "projects resolved", "project"),
         ):
             block = QVBoxLayout()
             block.setSpacing(0)
             number = QLabel(value)
             number.setStyleSheet(
                 f"color: {c(tone)}; font-family: 'Segoe UI Variable Display'; "
-                f"font-size: {fs(21)}px; font-weight: 650;"
+                f"font-size: {fs(25)}px; font-weight: 650;"
             )
             block.addWidget(number)
             text = QLabel(label)
-            text.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
+            text.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(10)}px; font-weight: 600;")
             block.addWidget(text)
             stats.addLayout(block)
         left.addLayout(stats)
@@ -218,16 +226,22 @@ class OverviewPage(QWidget):
     def _metrics(self, view, ready, projects, stalled, scheduled) -> QHBoxLayout:  # type: ignore[no-untyped-def]
         layout = QHBoxLayout()
         layout.setSpacing(14)
-        blocked = sum(
+        blocked_tasks = sum(
             1
             for task in view.snapshot.tasks.values()
             if task.current_state is TaskState.BLOCKED
         )
+        blocked_projects = sum(
+            1
+            for project in projects
+            if project.resolution_conditions_unknown
+            or bool(view.evaluation.project_status(project.id).blockers)
+        )
         cards = [
-            ("Ready tasks", str(len(ready)), "barriers fully cleared", "task", "task"),
-            ("Open projects", str(len(projects)), f"{len(stalled)} stalled", "project", "project"),
-            ("Scheduled blocks", str(len(scheduled)), "local timeline", "calendar", "accent"),
-            ("Blocked tasks", str(blocked), "unresolved dependency", "lock", "amber"),
+            ("Ready tasks", str(len(ready)), "", "task", "task"),
+            ("Active projects", str(len(projects)), "", "project", "project"),
+            ("Scheduled blocks", str(len(scheduled)), "", "calendar", "accent"),
+            ("Blocked items", str(blocked_tasks + blocked_projects), "", "lock", "amber"),
         ]
         for label, value, hint, icon_name, tone in cards: layout.addWidget(MetricCard(label, value, hint, icon_name, tone), 1)
         return layout
@@ -244,9 +258,7 @@ class OverviewPage(QWidget):
         layout.addWidget(
             SectionHeader(
                 "Ready now",
-                "Tasks whose conjunctive dependency barrier is satisfied."
-                if ready
-                else "No task currently satisfies every dependency.",
+                "Actionable items" if ready else "No actionable tasks right now.",
                 action,
             )
         )
@@ -262,7 +274,7 @@ class OverviewPage(QWidget):
                 item.scheduled_start is None,
                 item.scheduled_start or datetime.max,
                 item.name.casefold(),
-            ))[:6]:
+            )):
             row = ClickableRow()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(10, 9, 8, 9)
@@ -275,7 +287,7 @@ class OverviewPage(QWidget):
             row_layout.addWidget(mark)
             text = QVBoxLayout()
             text.setSpacing(1)
-            title = QLabel(truncate(task.name, 54))
+            title = ElidedLabel(task.name)
             title.setStyleSheet(f"color: {c('text')}; font-size: {fs(12)}px; font-weight: 600;")
             text.addWidget(title)
             meta_parts = [schedule_span(task)]
@@ -353,10 +365,10 @@ class OverviewPage(QWidget):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
-        layout.addWidget(SectionHeader("Project resolution", "Dependency gates by project.", None))
+        layout.addWidget(SectionHeader("Project resolution", "Active projects and remaining dependencies", None))
         layout.addWidget(Divider())
         if not projects:
-            empty = QLabel("No open projects.")
+            empty = QLabel("No active projects.")
             empty.setProperty("role", "muted")
             empty.setContentsMargins(4, 14, 4, 14)
             layout.addWidget(empty)
@@ -377,11 +389,14 @@ class OverviewPage(QWidget):
             title = QLabel(truncate(project.name, 36))
             title.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px; font-weight: 600;")
             text.addWidget(title)
-            meta = QLabel(
-                "Requirements Undefined"
-                if project.resolution_conditions_unknown
-                else f"{self.view.snapshot.dependency_count(NodeRef(NodeKind.PROJECT, project.id))} dependencies"
-            )
+            ref = NodeRef(NodeKind.PROJECT, project.id)
+            total_deps = self.view.snapshot.dependency_count(ref)
+            remaining_deps = len(self.view.evaluation.project_status(project.id).blockers)
+            if project.resolution_conditions_unknown: meta_text = "Requirements Undefined"
+            elif total_deps == 0: meta_text = "No dependencies"
+            elif remaining_deps == total_deps: meta_text = f"{remaining_deps} remaining"
+            else: meta_text = f"{remaining_deps} of {total_deps} remaining"
+            meta = QLabel(meta_text)
             meta.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
             text.addWidget(meta)
             row_layout.addLayout(text, 1)
@@ -396,13 +411,49 @@ class OverviewPage(QWidget):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
-        layout.addWidget(SectionHeader("Dependency health", "Three-valued facts and binary states.", None))
+        layout.addWidget(
+            SectionHeader("Dependency health", "Status of all attached preconditions and prerequisites.", None)
+        )
         layout.addWidget(Divider())
-        values = list(view.evaluation.condition_values.values())
-        true = sum(1 for value in values if value is True)
-        false = sum(1 for value in values if value is False)
-        unknown = len(values) - true - false
-        total = max(len(values), 1)
+        snapshot = view.snapshot
+        evaluation = view.evaluation
+        true = 0
+        false = 0
+        unknown = 0
+        for task in snapshot.tasks.values():
+            if not task.current_state.is_active: continue
+            for cid in snapshot.preconditions_for(NodeRef(NodeKind.TASK, task.id)):
+                val = evaluation.condition_value(cid)
+                if val is True: true += 1
+                elif val is False: false += 1
+                else: unknown += 1
+            for source in snapshot.prerequisites_for(NodeRef(NodeKind.TASK, task.id)):
+                if source.kind is NodeKind.TASK:
+                    src_task = snapshot.tasks.get(source.id)
+                    if src_task and src_task.current_state is TaskState.COMPLETED: true += 1
+                    else: false += 1
+                elif source.kind is NodeKind.PROJECT:
+                    src_proj = snapshot.projects.get(source.id)
+                    if src_proj and src_proj.current_state is ProjectState.RESOLVED: true += 1
+                    else: false += 1
+        for project in snapshot.projects.values():
+            if not project.current_state.is_open: continue
+            for cid in snapshot.preconditions_for(NodeRef(NodeKind.PROJECT, project.id)):
+                val = evaluation.condition_value(cid)
+                if val is True: true += 1
+                elif val is False: false += 1
+                else: unknown += 1
+            for source in snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project.id)):
+                if source.kind is NodeKind.TASK:
+                    src_task = snapshot.tasks.get(source.id)
+                    if src_task and src_task.current_state is TaskState.COMPLETED: true += 1
+                    else: false += 1
+                elif source.kind is NodeKind.PROJECT:
+                    src_proj = snapshot.projects.get(source.id)
+                    if src_proj and src_proj.current_state is ProjectState.RESOLVED: true += 1
+                    else: false += 1
+        total = max(true + false + unknown, 1)
+
         for label, count, tone in (("TRUE", true, "green"), ("FALSE", false, "red"), ("UNKNOWN", unknown, "muted")):
             row = QHBoxLayout()
             row.setSpacing(8)
@@ -428,12 +479,20 @@ class OverviewPage(QWidget):
             row.addWidget(number)
             layout.addLayout(row)
         layout.addSpacing(2)
-        snapshot = view.snapshot
+
         for label, value, tone in (
-            ("Preconditions", sum(len(v) for v in snapshot.task_preconditions.values())
-             + sum(len(v) for v in snapshot.project_preconditions.values()), "teal"),
-            ("Prerequisites", sum(len(v) for v in snapshot.task_prerequisites.values())
-             + sum(len(v) for v in snapshot.project_prerequisites.values()), "blue"),
+             ("Preconditions",
+             sum(len(v) for tid, v in snapshot.task_preconditions.items()
+                 if tid in snapshot.tasks and snapshot.tasks[tid].current_state.is_active)
+             + sum(len(v) for pid, v in snapshot.project_preconditions.items()
+                   if pid in snapshot.projects and snapshot.projects[pid].current_state.is_open),
+             "teal"),
+            ("Prerequisites",
+             sum(len(v) for tid, v in snapshot.task_prerequisites.items()
+                 if tid in snapshot.tasks and snapshot.tasks[tid].current_state.is_active)
+             + sum(len(v) for pid, v in snapshot.project_prerequisites.items()
+                   if pid in snapshot.projects and snapshot.projects[pid].current_state.is_open),
+             "blue"),
             ("Undefined projects", sum(
                 1 for project in snapshot.projects.values()
                 if project.resolution_conditions_unknown
@@ -683,6 +742,17 @@ class DashboardPage(QWidget):
         if not state: return False
         return self.flow.restore_view_state(state)
 
+    def _position_manage_drawer(self) -> None:
+        if not hasattr(self, "manage_drawer") or not hasattr(self, "manage_inspector"): return
+        host = self.manage_drawer.parentWidget()
+        if host is None: return
+        self.manage_drawer.adjustSize()
+        insp_top_left = self.manage_inspector.mapTo(host, self.manage_inspector.rect().topLeft())
+        x = max(8, insp_top_left.x() - self.manage_drawer.width() - 8)
+        y = max(8, host.height() - self.manage_drawer.height() - 8)
+        self.manage_drawer.move(x, y)
+        if self.manage_drawer.isVisible(): self.manage_drawer.raise_()
+
     # ----------------------------------------------------------------- events
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -692,10 +762,12 @@ class DashboardPage(QWidget):
         # The splitters apply their remembered Inspector width on their own
         # show events, so re-align once the layout has settled.
         QTimer.singleShot(0, self._sync_toolbar_geometry)
+        QTimer.singleShot(0, self._position_manage_drawer)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._sync_toolbar_geometry()
+        self._position_manage_drawer()
 
     # ---------------------------------------------------------------- manage
     def _build_manage(self) -> QWidget:
@@ -728,6 +800,10 @@ class DashboardPage(QWidget):
         splitter.setStretchFactor(0, 1)
         layout.addWidget(splitter, 1)
         self.splitter = splitter
+        self.manage_drawer = TemporalDrawer(self.service, page)
+        self.manage_inspector.attach_temporal_drawer(self.manage_drawer)
+        self.manage_inspector.temporal_drawer_toggled.connect(lambda _open: self._position_manage_drawer())
+        splitter.splitterMoved.connect(lambda *_args: self._position_manage_drawer())
         return page
 
     def refresh(self, view: WorkspaceView) -> None:

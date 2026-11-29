@@ -1,12 +1,10 @@
 """Sortable registry, object-type filters, and autocomplete search."""
 from __future__ import annotations
-from datetime import datetime
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCompleter,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -21,9 +19,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ..errors import EFOSError
-from ..formatting import fmt_relative, recurrence_span, schedule_span, truncate
+from ..formatting import fmt_date, fmt_relative, recurrence_span, schedule_span
 from ..logic import availability_summary, condition_truth_label
-from ..models import (NodeKind, NodeRef, ProjectState, TaskState)
+from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import confirm_dialog
 from .icons import icon
@@ -59,6 +57,20 @@ STATE_ORDER = {
 }
 TASK_STATUS_PRIORITY = ("blocked", "ready", "completed", "deferred")
 
+ALL_STATE_PRIORITY = (
+    ("task", "blocked"),
+    ("task", "ready"),
+    ("project", "active"),
+    ("condition", "false"),
+    ("condition", "unknown"),
+    ("project", "stalled"),
+    ("task", "deferred"),
+    ("project", "shelved"),
+    ("condition", "true"),
+    ("task", "completed"),
+    ("project", "resolved"),
+)
+
 class RegistryPage(QWidget):
     create_requested = pyqtSignal(object)
     open_flow = pyqtSignal(object)
@@ -67,8 +79,8 @@ class RegistryPage(QWidget):
 
     @staticmethod
     def _default_sort(kind: NodeKind | None) -> tuple[str, bool]:
-        """Tasks open on the operational Status priority; other views by name."""
-        return ("state", True) if kind is NodeKind.TASK else ("name", True)
+        """Tasks and All open on operational state priority; other views by name."""
+        return ("state", True) if kind in (None, NodeKind.TASK) else ("name", True)
 
     def __init__(self, service: EFOSService, parent: QWidget | None = None):
         super().__init__(parent)
@@ -195,7 +207,7 @@ class RegistryPage(QWidget):
         self.inspector.mutated.connect(self._inspector_mutated)
         self.inspector.toast_requested.connect(self.toast_requested)
         splitter.addWidget(self.inspector)
-        splitter.setSizes([880, 350])
+        splitter.setSizes([880, 360])
         splitter.setStretchFactor(0, 1)
         root.addWidget(splitter, 1)
         self.splitter = splitter
@@ -457,7 +469,7 @@ class RegistryPage(QWidget):
     def _cells(self, row: dict, keys: list[str]) -> list[tuple[str, str, str]]:
         colors = {
             "ready": c("green"),
-            "blocked": c("faint"),
+            "blocked": c("amber"),
             "completed": c("blue"),
             "deferred": c("amber"),
             "active": c("accent"),
@@ -487,7 +499,7 @@ class RegistryPage(QWidget):
             elif key == "value":
                 label = condition_truth_label(row["value"])
                 cells.append((label, colors.get(str(row["state"]), c("muted")), "left"))
-            elif key == "created": cells.append((fmt_relative(row["created"]), c("faint"), "right"))
+            elif key == "created": cells.append((fmt_date(row["created"]), c("faint"), "right"))
             else: cells.append((str(row.get(key, "")), c("text_soft"), "left"))
         return cells
 
@@ -496,8 +508,16 @@ class RegistryPage(QWidget):
 
         def value(row: dict):  # type: ignore[no-untyped-def]
             if key == "state":
+                kind_val = str(row.get("kind", "")).casefold()
                 state = str(row.get("state", "")).casefold()
-                if row.get("kind") == "task":
+                if self.kind is None:
+                    pair = (kind_val, state)
+                    rank = (
+                        ALL_STATE_PRIORITY.index(pair)
+                        if pair in ALL_STATE_PRIORITY
+                        else len(ALL_STATE_PRIORITY)
+                    )
+                elif kind_val == "task":
                     rank = (
                         TASK_STATUS_PRIORITY.index(state)
                         if state in TASK_STATUS_PRIORITY
@@ -505,9 +525,9 @@ class RegistryPage(QWidget):
                     )
                 else: rank = STATE_ORDER.get(state, 99)
                 return (rank, str(row.get("name", "")).casefold())
-            if key == "value": return VALUE_ORDER.get(row["value"], 1)
-            if key == "created": return row["created"]
-            if key == "conditions" or key == "recurring": return row[key]
+            if key == "value": return (VALUE_ORDER.get(row.get("value"), 1), str(row.get("name", "")).casefold())
+            if key in ("conditions", "recurring"): return (row.get(key, 0), str(row.get("name", "")).casefold())
+            if key == "created": return row.get("created")
             return str(row.get(key, "")).casefold()
 
         present = [row for row in rows if value(row) is not None]
@@ -573,6 +593,8 @@ class RegistryPage(QWidget):
                 menu.addAction("Unshelve project", lambda: self._unshelve(ref))
             if project and project.current_state is ProjectState.STALLED:
                 menu.addAction("Reactivate project", lambda: self._reactivate(ref))
+            if project and project.current_state is ProjectState.RESOLVED:
+                menu.addAction("Reopen project", lambda: self._reopen_project(ref))
         menu.addAction("Delete record", lambda: self._delete(ref))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
@@ -596,6 +618,20 @@ class RegistryPage(QWidget):
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Project reactivated")
+
+    def _reopen_project(self, ref: NodeRef) -> None:
+        if not confirm_dialog(
+            self,
+            "Reopen project?",
+            "Old satisfied dependencies will be cleared and requirements reset to Undefined so the project stays active.",
+            confirm_text="Reopen",
+        ):
+            return
+        try: self.service.reopen_project(ref.id)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Project reopened · requirements reset to Undefined")
 
     def _delete(self, ref: NodeRef) -> None:
         if self.view is None: return

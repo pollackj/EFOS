@@ -2,8 +2,8 @@
 
 The two preference groups (Appearance and Inspector width) are rendered as
 vertically aligned, exclusive three-column ``GreenCheckBox`` groups: a centred
-green square sits above a centred label in every column, so ``300 px`` always
-lines up beneath ``Dark``, ``360 px`` beneath ``Graphite``, and ``420 px``
+green square sits above a centred label in every column, so ``360 px`` always
+lines up beneath ``Dark``, ``390 px`` beneath ``Graphite``, and ``420 px``
 beneath ``Slate``.
 
 Everything here is *local preference* state. It is persisted by the main window
@@ -32,7 +32,7 @@ LANDING_VIEWS = ("Overview", "Dashboard", "Flow", "Projects", "Tasks", "Calendar
 
 # The Inspector stays interactively draggable between these bounds on every
 # workspace page; Settings offers the three named stops only.
-INSPECTOR_WIDTH_PRESETS = (300, 360, 420)
+INSPECTOR_WIDTH_PRESETS = (360, 390, 420)
 MIN_INSPECTOR_WIDTH = INSPECTOR_WIDTH_PRESETS[0]
 MAX_INSPECTOR_WIDTH = INSPECTOR_WIDTH_PRESETS[-1]
 INSPECTOR_WIDTH_OPTIONS = tuple((f"{width} px", width) for width in INSPECTOR_WIDTH_PRESETS)
@@ -44,7 +44,7 @@ CODE_TO_FONT_SCALE = {0: "standard", 1: "large", 2: "xlarge"}
 def nearest_inspector_width(value) -> int:  # type: ignore[no-untyped-def]
     """Snap any live Inspector width onto the closest Settings preset."""
     try: width = int(round(float(value)))
-    except (TypeError, ValueError): width = 360
+    except (TypeError, ValueError): width = 390
     width = max(MIN_INSPECTOR_WIDTH, min(MAX_INSPECTOR_WIDTH, width))
     return min(INSPECTOR_WIDTH_PRESETS, key=lambda preset: (abs(preset - width), preset))
 
@@ -233,7 +233,7 @@ class SettingsDialog(QDialog):
         )
         layout.addWidget(self.width_choices)
         width_hint = QLabel(
-            "Drag the Inspector edge between 300 and 420 px at any time; "
+            "Drag the Inspector edge between 360 and 420 px at any time; "
             "reopening Settings selects the nearest preset and Save applies the "
             "chosen width."
         )

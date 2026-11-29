@@ -157,9 +157,9 @@ FONT_DISPLAY = "Segoe UI Variable Display"
 
 STATE_COLORS = {
     "ready": "green",
-    "blocked": "faint",
+    "blocked": "amber",
     "completed": "blue",
-    "deferred": "amber",
+    "deferred": "faint",
     "active": "accent",
     "stalled": "amber",
     "shelved": "faint",
@@ -511,14 +511,21 @@ def enable_native_title_bar(widget: QWidget) -> None:
             hwnd, 20, ctypes.byref(ctypes.c_int(dark)), ctypes.sizeof(ctypes.c_int)
         )
         background = _parse_color(c("bg"))
-        color = background[0] | (background[1] << 8) | (background[2] << 16)
-        for attribute in (35, 34):
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                ctypes.byref(ctypes.c_int(color)),
-                ctypes.sizeof(ctypes.c_int),
-            )
+        bg_color = background[0] | (background[1] << 8) | (background[2] << 16)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd,
+            35,
+            ctypes.byref(ctypes.c_int(bg_color)),
+            ctypes.sizeof(ctypes.c_int),
+        )
+        border = _parse_color("#3A3D42")
+        border_color = border[0] | (border[1] << 8) | (border[2] << 16)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd,
+            34,
+            ctypes.byref(ctypes.c_int(border_color)),
+            ctypes.sizeof(ctypes.c_int),
+        )
         corner = ctypes.c_int(2)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
     except Exception: return
@@ -539,7 +546,7 @@ QWidget {{
     selection-color: {t['bg']};
 }}
 QMainWindow, QWidget#Root, QDialog {{ background-color: {t['bg']}; }}
-QWidget#Root {{ border: 1px solid {t['outline']}; }}
+QWidget#Root {{ border: 1px solid #4B5563; }}
 QWidget#ContentShell {{ background: {t['bg']}; }}
 QFrame#Sidebar {{
     background: {t['sidebar']};
@@ -697,11 +704,12 @@ QLabel[role="mono"] {{ font-family: "Cascadia Mono", "Consolas", monospace; font
 QLabel[role="danger"] {{ color: {t['red']}; font-size: {fs(12)}px; }}
 QLabel[role="success"] {{ color: {t['green']}; font-size: {fs(12)}px; }}
 QLabel[role="sectionTitle"] {{ font-size: {fs(11)}px; font-weight: 700; color: {t['muted']}; letter-spacing: 1px; }}
-QLabel[badge="true"] {{ border-radius: 9px; padding: 3px 8px; font-size: {fs(10)}px; font-weight: 700; letter-spacing: 0.3px; }}
+QLabel[badge="true"] {{ border-radius: 7px; padding: 3px 8px; font-size: {fs(10)}px; font-weight: 700; letter-spacing: 0.3px; }}
+
 QLabel[tone="ready"], QLabel[tone="resolved"], QLabel[tone="true"] {{ color: {t['green']}; background: {rgba('green', 0.11)}; border: 1px solid {rgba('green', 0.24)}; }}
-QLabel[tone="blocked"], QLabel[tone="shelved"], QLabel[tone="unknown"] {{ color: {t['muted']}; background: {rgba('muted', 0.09)}; border: 1px solid {rgba('muted', 0.18)}; }}
+QLabel[tone="shelved"], QLabel[tone="unknown"] {{ color: {t['muted']}; background: {rgba('muted', 0.09)}; border: 1px solid {rgba('muted', 0.18)}; }}
 QLabel[tone="completed"] {{ color: {t['blue']}; background: {rgba('blue', 0.11)}; border: 1px solid {rgba('blue', 0.24)}; }}
-QLabel[tone="deferred"], QLabel[tone="stalled"] {{ color: {t['amber']}; background: {rgba('amber', 0.10)}; border: 1px solid {rgba('amber', 0.24)}; }}
+QLabel[tone="blocked"], QLabel[tone="deferred"], QLabel[tone="stalled"] {{ color: {t['amber']}; background: {rgba('amber', 0.10)}; border: 1px solid {rgba('amber', 0.24)}; }}
 QLabel[tone="false"], QLabel[tone="error"] {{ color: {t['red']}; background: {rgba('red', 0.10)}; border: 1px solid {rgba('red', 0.24)}; }}
 QLabel[tone="active"] {{ color: {t['accent']}; background: {rgba('accent', 0.10)}; border: 1px solid {rgba('accent', 0.22)}; }}
 QLabel[tone="accent"] {{ color: {t['accent']}; background: {rgba('accent', 0.10)}; border: 1px solid {rgba('accent', 0.22)}; }}

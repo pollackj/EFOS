@@ -1,15 +1,14 @@
 """Shared metadata inspector used by Manage, Registry, and the Flow canvas.
 
-One component owns property editing, dependency attachment/removal, recurrence,
-schedules, notes (blur-save), lifecycle actions, and the canvas gesture guide.
+One component owns property editing, dependency attachment/removal, notes
+(blur-save), lifecycle actions, and delegates temporal editing (Availability,
+Schedule, Recurrence) to an attached TemporalDrawer.
 """
 from __future__ import annotations
 from datetime import datetime, timedelta
 from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QCursor, QFont
+from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
     QDateTimeEdit,
     QFrame,
     QHBoxLayout,
@@ -25,24 +24,14 @@ from PyQt6.QtWidgets import (
 )
 
 from ..errors import EFOSError
-from ..formatting import (fmt_datetime, fmt_relative, recurrence_span, schedule_span, truncate)
-from ..logic import (availability_state_text, availability_summary, condition_truth_label, gate_summary)
-from ..models import (
-    Condition,
-    Edge,
-    EdgeKind,
-    NodeKind,
-    NodeRef,
-    Project,
-    ProjectState,
-    Task,
-    TaskState,
-)
+from ..formatting import fmt_date, fmt_relative, recurrence_span, schedule_span, truncate
+from ..logic import availability_state_text, availability_summary, condition_truth_label, gate_summary
+from ..models import NodeKind, NodeRef, ProjectState, Task, TaskState
 from ..service import EFOSService, WorkspaceView
-from .dialogs import (AvailabilityDialog, RecurrenceDialog, ScheduleConflictDialog, confirm_dialog)
+from .dialogs import AvailabilityDialog, RecurrenceDialog, ScheduleConflictDialog, confirm_dialog
 from .icons import icon
-from .theme import c, fs, rgba, state_color
-from .widgets import Badge, Divider, GreenCheckBox, IconButton, SectionLabel
+from .theme import c, fs, rgba
+from .widgets import Badge, Divider, IconButton, SectionLabel
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
     while layout.count():
@@ -62,10 +51,244 @@ class NoteEdit(QPlainTextEdit):
         super().focusOutEvent(event)
         self.focus_lost.emit()
 
+class TemporalDrawer(QFrame):
+    """Slide-out drawer holding Availability, Schedule, and Recurrence editors."""
+
+    mutated = pyqtSignal(str)
+    toast_requested = pyqtSignal(str, str)
+    closed = pyqtSignal()
+
+    def __init__(self, service: EFOSService, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("TemporalDrawer")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(
+            f"#TemporalDrawer {{ background: {c('surface')}; "
+            f"border: 1px solid {c('border_hi')}; border-radius: 12px; }}"
+        )
+        self.service = service
+        self.view: WorkspaceView | None = None
+        self.ref: NodeRef | None = None
+        self._schedule_start: QDateTimeEdit | None = None
+        self._schedule_end: QDateTimeEdit | None = None
+        self.setFixedWidth(360)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        glyph = QLabel()
+        glyph.setPixmap(icon("calendar", c("accent"), 15).pixmap(15, 15))
+        top.addWidget(glyph)
+        eyebrow = QLabel("TIMING & SCHEDULE")
+        eyebrow.setProperty("role", "eyebrow")
+        eyebrow.setStyleSheet(f"color: {c('accent')}; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.8px;")
+        top.addWidget(eyebrow)
+        top.addStretch(1)
+        close_btn = IconButton("close", "Close timing drawer", size=13)
+        close_btn.setFixedSize(24, 24)
+        close_btn.clicked.connect(self._close_drawer)
+        top.addWidget(close_btn)
+        outer.addLayout(top)
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(10)
+        outer.addLayout(self.body)
+        self.hide()
+
+    def _close_drawer(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+    def set_context(self, ref: NodeRef | None, view: WorkspaceView | None) -> None:
+        self.ref = ref
+        self.view = view
+        if ref is None or ref.kind is not NodeKind.TASK or view is None:
+            if self.isVisible(): self._close_drawer()
+            return
+        task = view.snapshot.tasks.get(ref.id)
+        if task is None:
+            if self.isVisible(): self._close_drawer()
+            return
+        self.render(task)
+
+    def render(self, task: Task) -> None:
+        _clear_layout(self.body)
+        self._schedule_start = None
+        self._schedule_end = None
+
+        if task.current_state.is_active:
+            # 1. Availability
+            avail_header = SectionLabel("Availability")
+            self.body.addWidget(avail_header)
+
+            now = datetime.now()
+            if task.has_custom_availability:
+                availability_line = (
+                    f"{availability_summary(task.availability)} · "
+                    f"{availability_state_text(task.availability, now)}"
+                )
+            else: availability_line = "24/7 — always available"
+
+            avail_row = QHBoxLayout()
+            avail_row.setSpacing(6)
+            avail_label = _wrap_label(QLabel(availability_line))
+            avail_label.setStyleSheet(
+                f"color: {c('text_soft') if task.has_custom_availability else c('faint')}; "
+                f"font-size: {fs(10)}px;"
+            )
+            avail_row.addWidget(avail_label, 1)
+            edit_availability = QPushButton("Edit…")
+            edit_availability.clicked.connect(lambda _=False, tid=task.id: self._edit_availability(tid))
+            avail_row.addWidget(edit_availability)
+            self.body.addLayout(avail_row)
+
+            # 2. Schedule
+            self.body.addWidget(Divider())
+            self.body.addWidget(SectionLabel("Schedule"))
+            self._schedule_start = QDateTimeEdit()
+            self._schedule_end = QDateTimeEdit()
+            for edit in (self._schedule_start, self._schedule_end):
+                edit.setCalendarPopup(True)
+                edit.setDisplayFormat("MMM d, yyyy HH:mm")
+                edit.setMinimumHeight(32)
+            start = task.scheduled_start or datetime.now().replace(minute=0, second=0, microsecond=0)
+            end = task.scheduled_end or (start + timedelta(hours=1))
+            self._schedule_start.setDateTime(QDateTime(start))
+            self._schedule_end.setDateTime(QDateTime(end))
+            self.body.addWidget(_kv_widget("Start", self._schedule_start))
+            self.body.addWidget(_kv_widget("End", self._schedule_end))
+            sched_row = QHBoxLayout()
+            sched_row.setSpacing(7)
+            save = QPushButton("Save schedule")
+            save.setProperty("variant", "primary")
+            save.clicked.connect(lambda _=False, tid=task.id: self._save_schedule(tid))
+            sched_row.addWidget(save)
+            clear = QPushButton("Clear")
+            clear.setEnabled(task.has_schedule)
+            clear.clicked.connect(lambda _=False, tid=task.id: self._clear_schedule(tid))
+            sched_row.addWidget(clear)
+            sched_row.addStretch(1)
+            self.body.addLayout(sched_row)
+            self.body.addWidget(Divider())
+
+        # 3. Recurrence
+        self.body.addWidget(SectionLabel("Recurrence"))
+        rec_row = QHBoxLayout()
+        rec_row.setSpacing(6)
+        is_recurring = task.recurrence is not None
+        summary = _wrap_label(QLabel(task.recurrence.summary() if is_recurring else "Not recurring"))
+        summary.setStyleSheet(
+            f"color: {c('text_soft') if is_recurring else c('faint')}; "
+            f"font-size: {fs(10)}px;"
+        )
+        rec_row.addWidget(summary, 1)
+        edit_rec = QPushButton("Edit…" if is_recurring else "Set recurrence…")
+        edit_rec.clicked.connect(lambda _=False, tid=task.id: self._edit_recurrence(tid))
+        rec_row.addWidget(edit_rec)
+        if is_recurring:
+            clear_rec = IconButton("close", "Remove recurrence", size=12)
+            clear_rec.setFixedSize(26, 26)
+            clear_rec.clicked.connect(lambda _=False, tid=task.id: self._remove_recurrence(tid))
+            rec_row.addWidget(clear_rec)
+        self.body.addLayout(rec_row)
+        self.body.activate()
+        self.adjustSize()
+
+    # --------------------------------------------------------------- handlers
+    def _edit_availability(self, task_id: str) -> None:
+        task = self.view.snapshot.tasks.get(task_id) if self.view else None
+        if task is None: return
+        dialog = AvailabilityDialog(task.availability, self)
+        if not dialog.exec(): return
+        try: self.service.save_task_availability(task_id, dialog.values())
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Availability saved · Status unchanged")
+
+    def _read_schedule(self) -> tuple[datetime | None, datetime | None]:
+        if not self._schedule_start or not self._schedule_end: return None, None
+        return (self._schedule_start.dateTime().toPyDateTime(), self._schedule_end.dateTime().toPyDateTime())
+
+    def _save_schedule(self, task_id: str) -> None:
+        start, end = self._read_schedule()
+        if start is None or end is None: return
+        if end <= start:
+            self.toast_requested.emit("Schedule end must be after its start.", "error")
+            return
+        try: conflicts = self.service.schedule_collisions(start, end, exclude_task_id=task_id)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        if conflicts:
+            dialog = ScheduleConflictDialog(conflicts, self)
+            if not dialog.exec() or not dialog.force: return
+        try: self.service.save_task_schedule(task_id, start, end)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Schedule saved")
+
+    def _clear_schedule(self, task_id: str) -> None:
+        try: self.service.save_task_schedule(task_id, None, None)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Schedule cleared")
+
+    def _edit_recurrence(self, task_id: str) -> None:
+        rule = self.service.get_rule(task_id)
+        start, end = self._read_schedule()
+        if start is None or end is None:
+            task = self.view.snapshot.tasks.get(task_id) if self.view else None
+            if task and task.scheduled_start and task.scheduled_end: start, end = task.scheduled_start, task.scheduled_end
+            else:
+                start = datetime.now().replace(minute=0, second=0, microsecond=0)
+                end = start + timedelta(hours=1)
+        if end <= start:
+            self.toast_requested.emit("Schedule End must be after Start before setting recurrence.", "error")
+            return
+        dialog = RecurrenceDialog(rule, self, window_start=start, window_end=end)
+        if not dialog.exec(): return
+        values = dialog.values()
+        try:
+            if values["removed"]:
+                self.service.delete_rule(task_id)
+                self.mutated.emit("Recurrence removed")
+                return
+            self.service.save_task_schedule(task_id, start, end)
+            self.service.save_rule(
+                task_id,
+                frequency=values["frequency"],
+                interval=values["interval"],
+                by_day=values["by_day"],
+                by_month_day=values["by_month_day"],
+                occurrence_count=values["occurrence_count"],
+                until_date=values["until_date"],
+                reset_hour=start.hour,
+                reset_minute=start.minute,
+                end_hour=end.hour,
+                end_minute=end.minute,
+                )
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Recurrence saved")
+
+    def _remove_recurrence(self, task_id: str) -> None:
+        if not confirm_dialog(self, "Remove recurrence?", "The stored recurrence rule will be deleted.", confirm_text="Remove"): return
+        try: self.service.delete_rule(task_id)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Recurrence removed")
+
 class InspectorPanel(QFrame):
     mutated = pyqtSignal(str)
     toast_requested = pyqtSignal(str, str)
     closed = pyqtSignal()
+    temporal_drawer_toggled = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -88,42 +311,86 @@ class InspectorPanel(QFrame):
         self._saved_note = ""
         self._note_dirty = False
         self._loading = False
-        self._schedule_start: QDateTimeEdit | None = None
-        self._schedule_end: QDateTimeEdit | None = None
-
+        self._drawer: TemporalDrawer | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        # The inspector owns vertical scrolling only. A long dependency title
-        # must never create a horizontal scrollbar or push the Attach button
-        # outside the panel, so horizontal scrolling is disabled entirely and
-        # the inner host is allowed to shrink to the viewport width.
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        outer.addWidget(self.scroll)
+        outer.addWidget(self.scroll, 1)
         self.host = QWidget()
         self.host.setMinimumWidth(0)
         self.host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.content = QVBoxLayout(self.host)
         self.content.setContentsMargins(18, 16, 18, 18)
         self.content.setSpacing(12)
-        # The default constraint lets the host shrink horizontally while the
-        # layout's minimum height still drives the vertical scrollbar.
         self.content.setSizeConstraint(QLayout.SizeConstraint.SetDefaultConstraint)
         self.scroll.setWidget(self.host)
-        self.setMinimumWidth(300)
+        # Bottom-left toggle bar for the slide-out TemporalDrawer
+        self.drawer_bar = QFrame()
+        self.drawer_bar.setStyleSheet(f"border-top: 1px solid {c('border')}; background: {c('surface')};")
+        bar_layout = QHBoxLayout(self.drawer_bar)
+        bar_layout.setContentsMargins(10, 6, 12, 6)
+        bar_layout.setSpacing(6)
+        self.drawer_button = IconButton("calendar", "Toggle timing & schedule drawer", size=16)
+        self.drawer_button.setCheckable(True)
+        self.drawer_button.setFixedSize(28, 28)
+        self.drawer_button.clicked.connect(self._toggle_drawer)
+        bar_layout.addWidget(self.drawer_button)
+        self.drawer_label = QLabel("Timing & schedule")
+        self.drawer_label.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px; font-weight: 600;")
+        bar_layout.addWidget(self.drawer_label)
+        bar_layout.addStretch(1)
+        self.drawer_bar.hide()
+        outer.addWidget(self.drawer_bar)
+        self.setMinimumWidth(360)
         self.setMaximumWidth(420)
         self._empty()
 
-    # ------------------------------------------------------------------ state
+    def attach_temporal_drawer(self, drawer: TemporalDrawer) -> None:
+        """Bind a slide-out TemporalDrawer hosted in the parent workspace."""
+        self._drawer = drawer
+        drawer.mutated.connect(self.mutated)
+        drawer.toast_requested.connect(self.toast_requested)
+        drawer.closed.connect(self._on_drawer_closed)
+        drawer.set_context(self.ref, self.view)
+        self._sync_drawer_bar()
+
+    def _toggle_drawer(self, checked: bool) -> None:
+        if self._drawer is None: return
+        self.commit_note(announce=False)
+        if checked:
+            self._drawer.set_context(self.ref, self.view)
+            self._drawer.show()
+            self._drawer.adjustSize()
+            self._drawer.raise_()
+        else: self._drawer.hide()
+        self.temporal_drawer_toggled.emit(checked)
+
+    def _on_drawer_closed(self) -> None:
+        self.drawer_button.setChecked(False)
+        self.temporal_drawer_toggled.emit(False)
+
+    def _sync_drawer_bar(self) -> None:
+        visible = (
+            self._drawer is not None
+            and self.ref is not None
+            and self.ref.kind is NodeKind.TASK
+        )
+        self.drawer_bar.setVisible(visible)
+        if not visible and self._drawer is not None and self._drawer.isVisible():
+            self._drawer.hide()
+            self.drawer_button.setChecked(False)
+# ------------------------------------------------------------------ state
     def _empty(self) -> None:
         _clear_layout(self.content)
         self.name_edit = None
         self._note_edit = None
         self._note_dirty = False
+        self._sync_drawer_bar()
         self.content.addSpacing(40)
         mark = QLabel()
         mark.setPixmap(icon("task", c("faint"), 30).pixmap(30, 30))
@@ -166,8 +433,7 @@ class InspectorPanel(QFrame):
         if self.name_edit is not None and self.name_edit.hasFocus(): return
         if self.ref is None: self._empty()
         else: self.render()
-
-    # ------------------------------------------------------------------ notes
+# ------------------------------------------------------------------ notes
     def has_pending_note(self) -> bool: return bool(self._note_dirty and self._note_edit is not None)
 
     def commit_note(self, *, announce: bool = True) -> bool:
@@ -175,7 +441,6 @@ class InspectorPanel(QFrame):
         if not self._note_dirty: return True
         text = self._note_edit.toPlainText()
         if not text.strip():
-            # Empty edits never erase historical content. Restore the saved block.
             self._loading = True
             self._note_edit.setPlainText(self._saved_note)
             self._loading = False
@@ -209,8 +474,7 @@ class InspectorPanel(QFrame):
             self._note_edit.setPlainText("")
             self._loading = False
         self.mutated.emit("Note deleted")
-
-    # ------------------------------------------------------------------ render
+# ------------------------------------------------------------------ render
     def render(self) -> None:
         if self.ref is None or self.view is None:
             self._empty()
@@ -226,26 +490,36 @@ class InspectorPanel(QFrame):
             if self.ref.kind is NodeKind.TASK: self._render_task()
             elif self.ref.kind is NodeKind.PROJECT: self._render_project()
             else: self._render_condition()
-            self._render_dependencies()
             self._render_notes()
             if self.docs: self._render_docs()
-            # Destructive actions always live at the very bottom, below NOTE.
             self._render_delete_for_ref()
             self.content.addStretch(1)
+            self._sync_drawer_bar()
+            if self._drawer is not None: self._drawer.set_context(self.ref, self.view)
         finally: self._loading = False
-
-    # ------------------------------------------------------------------ header
-    def _header(self, title: str, kind_text: str, state: str | None, tone: str) -> QWidget:
+# ------------------------------------------------------------------ header
+    def _header(self, title: str, kind_text: str, state: str | None, tone: str, kind_key: str = "task") -> QWidget:
         frame = QWidget()
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
+        kind_color = c(kind_key)
         top = QHBoxLayout()
-        top.setSpacing(8)
+        top.setSpacing(6)
+        glyph = QLabel()
+        glyph.setPixmap(icon(kind_key, kind_color, 16).pixmap(16, 16))
+        top.addWidget(glyph)
         eyebrow = QLabel(kind_text)
         eyebrow.setProperty("role", "eyebrow")
+        eyebrow.setStyleSheet(
+            f"color: {kind_color}; font-size: {fs(12)}px; "
+            f"font-weight: 700; letter-spacing: 0.8px;"
+        )
         top.addWidget(eyebrow)
         top.addStretch(1)
+        if state is not None:
+            badge = Badge(state.upper(), tone)
+            top.addWidget(badge)
         if self.closeable:
             close = IconButton("close", "Close inspector", size=14)
             close.setFixedSize(24, 24)
@@ -279,14 +553,6 @@ class InspectorPanel(QFrame):
         self.name_edit.editingFinished.connect(self._rename)
         layout.addWidget(self.name_label)
         layout.addWidget(self.name_edit)
-
-        if state is not None:
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            badge = Badge(state.upper(), tone)
-            row.addWidget(badge)
-            row.addStretch(1)
-            layout.addLayout(row)
         return frame
 
     def _rename(self) -> None:
@@ -316,60 +582,17 @@ class InspectorPanel(QFrame):
             return
         self.mutated.emit("Record renamed")
 
-    # ------------------------------------------------------------------ task
+# ------------------------------------------------------------------ task
     def _render_task(self) -> None:
         assert self.ref is not None and self.view is not None
         task = self.view.snapshot.tasks.get(self.ref.id)
         if task is None:
             self._empty()
             return
-        self.content.addWidget(self._header(task.name, "TASK", task.current_state.value, task.current_state.value))
-
+        self.content.addWidget(self._header(task.name, "TASK", task.current_state.value, task.current_state.value, kind_key="task"))
         status = self.view.evaluation.task_status(task.id)
-        if task.current_state is TaskState.BLOCKED:
-            if status.ready:
-                msg = (
-                    "Blocked · no unsatisfied dependency was found. Run Recompute to "
-                    "re-derive the Task's Status."
-                )
-            elif status.blockers:
-                msg = "Blocked · " + "; ".join(status.blockers[:3])
-                if len(status.blockers) > 3: msg += f"; and {len(status.blockers) - 3} more"
-            else: msg = "Blocked · an unsatisfied dependency prevents Ready Status."
-            lock = _wrap_label(QLabel(msg))
-            lock.setStyleSheet(
-                f"color: {c('amber')}; background: {rgba('amber', 0.07)}; "
-                f"border: 1px solid {rgba('amber', 0.22)}; border-radius: 8px; "
-                f"padding: 8px 10px; font-size: {fs(10)}px;"
-            )
-            self.content.addWidget(lock)
 
-        now = datetime.now()
-        if task.has_custom_availability:
-            availability_line = (
-                f"{availability_summary(task.availability)} · "
-                f"{availability_state_text(task.availability, now)}"
-            )
-        else: availability_line = "24/7 — always available"
-        meta = [
-            ("Status", task.current_state.label),
-            ("Availability", availability_line),
-            ("Schedule", schedule_span(task)),
-            ("Recurrence", recurrence_span(task)),
-            ("Requirements", gate_summary(self.view.snapshot, self.view.evaluation, self.ref)),
-            ("Created", fmt_relative(task.created_at)),
-        ]
-        for key, value in meta: self.content.addWidget(_kv(key, value))
-
-        if task.current_state.is_active:
-            availability_row = QHBoxLayout()
-            availability_row.setSpacing(7)
-            edit_availability = QPushButton("Edit availability…")
-            edit_availability.clicked.connect(lambda _=False, task_id=task.id: self._edit_availability(task_id))
-            availability_row.addWidget(edit_availability)
-            availability_row.addStretch(1)
-            self.content.addLayout(availability_row)
-
+        # 1. Primary lifecycle actions right under the status badge
         actions = QHBoxLayout()
         actions.setSpacing(7)
         if task.current_state is TaskState.READY:
@@ -379,6 +602,7 @@ class InspectorPanel(QFrame):
             complete.setEnabled(status.ready)
             complete.clicked.connect(lambda: self._complete_task(task.id))
             actions.addWidget(complete)
+        actions.addStretch(1)
         if task.current_state.is_active:
             defer = QPushButton("Defer task")
             defer.clicked.connect(lambda: self._defer_task(task.id))
@@ -388,198 +612,16 @@ class InspectorPanel(QFrame):
             reopen.setProperty("variant", "primary")
             reopen.clicked.connect(lambda: self._reopen_task(task.id))
             actions.addWidget(reopen)
-        actions.addStretch(1)
         self.content.addLayout(actions)
 
-        if task.current_state.is_active: self._render_schedule(task)
-        else: self._render_recurrence(task)
-
-    def _render_recurrence_controls(self, task: Task) -> None:
-        self.content.addSpacing(4)
-        self.content.addWidget(_sub_label("RECURRENCE"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        check = GreenCheckBox("Recurring")
-        check.setChecked(task.recurrence is not None)
-
-        # Render a crisp green checkmark inside the indicator when checked
-        if task.recurrence is not None:
-            from PyQt6.QtCore import QBuffer, QIODevice
-            import base64
-            pm = icon("check", c("green"), 12).pixmap(12, 12)
-            buf = QBuffer()
-            buf.open(QIODevice.OpenModeFlag.WriteOnly)
-            pm.save(buf, "PNG")
-            b64 = base64.b64encode(bytes(buf.data())).decode("ascii")
-            check.setStyleSheet(
-                check.styleSheet()
-                + f"QCheckBox::indicator:checked {{ image: url(data:image/png;base64,{b64}); }}"
-            )
-        check.toggled.connect(lambda checked, task_id=task.id: self._toggle_recurring(task_id, checked))
-        row.addWidget(check)
-        row.addStretch(1)
-        edit = QPushButton("Edit recurrence…" if task.recurrence else "Set recurrence…")
-        edit.clicked.connect(lambda _=False, task_id=task.id: self._edit_recurrence(task_id))
-        row.addWidget(edit)
-        self.content.addLayout(row)
-        summary = _wrap_label(QLabel(task.recurrence.summary() if task.recurrence else "Not recurring"))
-        summary.setStyleSheet(f"color: {c('faint')}; font-size: {fs(10)}px;")
-        self.content.addWidget(summary)
-
-    def _render_recurrence(self, task: Task) -> None:
-        self.content.addWidget(Divider())
-        self._render_recurrence_controls(task)
-
-    def _toggle_recurring(self, task_id: str, checked: bool) -> None:
-        if self._loading: return
-        task = self.view.snapshot.tasks.get(task_id) if self.view else None
-        if task is None: return
-        if checked and task.recurrence is None:
-            self._edit_recurrence(task_id, force_new=True)
-            return
-        if not checked and task.recurrence is not None:
-            if not confirm_dialog(
-                self,
-                "Remove recurrence?",
-                "The stored recurrence rule will be deleted.",
-                confirm_text="Remove",
-            ):
-                if self.view is not None: self.render()
-                return
-            try: self.service.delete_rule(task_id)
-            except EFOSError as exc:
-                self.toast_requested.emit(str(exc), "error")
-                return
-            self.mutated.emit("Recurrence removed")
-
-    def _edit_recurrence(self, task_id: str, *, force_new: bool = False) -> None:
-        rule = None if force_new else self.service.get_rule(task_id)
-        start, end = self._read_schedule()
-        if start is None or end is None:
-            task = self.view.snapshot.tasks.get(task_id) if self.view else None
-            if task and task.scheduled_start and task.scheduled_end: start, end = task.scheduled_start, task.scheduled_end
-            else:
-                start = datetime.now().replace(minute=0, second=0, microsecond=0)
-                end = start + timedelta(hours=1)
-        if end <= start:
-            self.toast_requested.emit("Schedule End must be after Start before setting recurrence.", "error")
-            if self.view is not None: self.render()
-            return
-        dialog = RecurrenceDialog(rule, self, window_start=start, window_end=end)
-        if not dialog.exec():
-            if self.view is not None: self.render()
-            return
-        values = dialog.values()
-        try:
-            if values["removed"]:
-                self.service.delete_rule(task_id)
-                self.mutated.emit("Recurrence removed")
-                return
-            # Ensure the unified Schedule window is saved alongside the recurrence rule
-            self.service.save_task_schedule(task_id, start, end)
-            self.service.save_rule(
-                task_id,
-                frequency=values["frequency"],
-                interval=values["interval"],
-                by_day=values["by_day"],
-                by_month_day=values["by_month_day"],
-                occurrence_count=values["occurrence_count"],
-                until_date=values["until_date"],
-                reset_hour=start.hour,
-                reset_minute=start.minute,
-                end_hour=end.hour,
-                end_minute=end.minute,
-            )
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Recurrence saved")
-
-    def _edit_availability(self, task_id: str) -> None:
-        task = self.view.snapshot.tasks.get(task_id) if self.view else None
-        if task is None: return
-        self.commit_note()
-        dialog = AvailabilityDialog(task.availability, self)
-        if not dialog.exec(): return
-        try: self.service.save_task_availability(task_id, dialog.values())
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Availability saved · Status unchanged")
-
-    def _render_schedule(self, task: Task) -> None:
-        self.content.addWidget(Divider())
-        self.content.addWidget(SectionLabel("Schedule"))
-        self._schedule_start = QDateTimeEdit()
-        self._schedule_end = QDateTimeEdit()
-        for edit in (self._schedule_start, self._schedule_end):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("MMM d, yyyy HH:mm")
-            edit.setMinimumHeight(34)
-        start = task.scheduled_start or datetime.now().replace(minute=0, second=0, microsecond=0)
-        end = task.scheduled_end or (start + timedelta(hours=1))
-        self._schedule_start.setDateTime(QDateTime(start))
-        self._schedule_end.setDateTime(QDateTime(end))
-        self.content.addWidget(_kv_widget("Start", self._schedule_start))
-        self.content.addWidget(_kv_widget("End", self._schedule_end))
-
-        # Nested RECURRENCE section inside SCHEDULE
-        self._render_recurrence_controls(task)
-
-        self.content.addSpacing(4)
-        row = QHBoxLayout()
-        row.setSpacing(7)
-        save = QPushButton("Save schedule")
-        save.setProperty("variant", "primary")
-        save.clicked.connect(lambda _=False, task_id=task.id: self._save_schedule(task_id))
-        row.addWidget(save)
-        clear = QPushButton("Clear")
-        clear.setEnabled(task.has_schedule)
-        clear.clicked.connect(lambda _=False, task_id=task.id: self._clear_schedule(task_id))
-        row.addWidget(clear)
-        row.addStretch(1)
-        self.content.addLayout(row)
-        hint = _wrap_label(
-            QLabel(
-                "Collisions with local tasks and the synchronized Google cache are "
-                "checked before saving; Force Save preserves the local block."
-            )
-        )
-        hint.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
-        self.content.addWidget(hint)
-
-    def _read_schedule(self) -> tuple[datetime | None, datetime | None]:
-        if not self._schedule_start or not self._schedule_end: return None, None
-        return (
-            self._schedule_start.dateTime().toPyDateTime(),
-            self._schedule_end.dateTime().toPyDateTime(),
-        )
-
-    def _save_schedule(self, task_id: str) -> None:
-        start, end = self._read_schedule()
-        if start is None or end is None: return
-        if end <= start:
-            self.toast_requested.emit("Schedule end must be after its start.", "error")
-            return
-        try: conflicts = self.service.schedule_collisions(start, end, exclude_task_id=task_id)
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        if conflicts:
-            dialog = ScheduleConflictDialog(conflicts, self)
-            if not dialog.exec() or not dialog.force: return
-        try: self.service.save_task_schedule(task_id, start, end)
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Schedule saved")
-
-    def _clear_schedule(self, task_id: str) -> None:
-        try: self.service.save_task_schedule(task_id, None, None)
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Schedule cleared")
+        # 2. Core metadata summary (temporal editors live in TemporalDrawer)
+        meta = [
+            ("Availability", availability_summary(task.availability)),
+            ("Schedule", schedule_span(task)),
+            ("Created", fmt_date(task.created_at)),
+        ]
+        for key, value in meta: self.content.addWidget(_kv(key, value))
+        self._render_dependencies()
 
     def _complete_task(self, task_id: str) -> None:
         self.commit_note()
@@ -603,8 +645,7 @@ class InspectorPanel(QFrame):
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Task reopened · dependencies re-evaluated")
-
-    # --------------------------------------------------------------- project
+# --------------------------------------------------------------- project
     def _render_project(self) -> None:
         assert self.ref is not None and self.view is not None
         project = self.view.snapshot.projects.get(self.ref.id)
@@ -612,52 +653,14 @@ class InspectorPanel(QFrame):
             self._empty()
             return
         self.content.addWidget(
-            self._header(project.name, "PROJECT", project.current_state.value, project.current_state.value)
+            self._header(
+                project.name,
+                "PROJECT",
+                project.current_state.value,
+                project.current_state.value,
+                kind_key="project",
+            )
         )
-        undefined = project.resolution_conditions_unknown
-        if undefined:
-            banner = _wrap_label(
-                QLabel(
-                    "Requirements Undefined — automated resolution is blocked until a "
-                    "valid precondition or prerequisite is attached."
-                )
-            )
-            banner.setStyleSheet(
-                f"color: {c('amber')}; background: {rgba('amber', 0.07)}; "
-                f"border: 1px solid {rgba('amber', 0.24)}; border-radius: 8px; "
-                f"padding: 8px 10px; font-size: {fs(10)}px;"
-            )
-            self.content.addWidget(banner)
-        else:
-            defined = _wrap_label(
-                QLabel(
-                    "Requirements defined · automated resolution evaluates the "
-                    "conjunctive dependency gate."
-                )
-            )
-            defined.setStyleSheet(
-                f"color: {c('green')}; background: {rgba('green', 0.06)}; "
-                f"border: 1px solid {rgba('green', 0.20)}; border-radius: 8px; "
-                f"padding: 7px 10px; font-size: {fs(10)}px;"
-            )
-            self.content.addWidget(defined)
-
-        status = self.view.evaluation.project_status(project.id)
-        # An undefined Project has no dependency gate to summarize. Showing the
-        # generic "satisfied by default" line would contradict the amber banner.
-        requirements = (
-            "Undefined · dependency required"
-            if undefined
-            else gate_summary(self.view.snapshot, self.view.evaluation, self.ref)
-        )
-        satisfied = "—" if undefined else f"{status.satisfied} of {status.total}"
-        meta = [
-            ("Status", project.current_state.label),
-            ("Requirements", requirements),
-            ("Satisfied", satisfied),
-            ("Created", fmt_relative(project.created_at)),
-        ]
-        for key, value in meta: self.content.addWidget(_kv(key, value))
 
         actions = QHBoxLayout()
         actions.setSpacing(7)
@@ -674,8 +677,40 @@ class InspectorPanel(QFrame):
             activate.setProperty("variant", "primary")
             activate.clicked.connect(lambda _=False, pid=project.id: self._activate(pid, project.current_state))
             actions.addWidget(activate)
+        if project.current_state is ProjectState.RESOLVED:
+            reopen = QPushButton("Reopen project")
+            reopen.setProperty("variant", "primary")
+            reopen.clicked.connect(lambda _=False, pid=project.id: self._reopen_project(pid))
+            actions.addWidget(reopen)
         actions.addStretch(1)
         self.content.addLayout(actions)
+
+        undefined = project.resolution_conditions_unknown
+        if undefined:
+            banner = _wrap_label(
+                QLabel(
+                    "Requirements undefined — attach at least one precondition or "
+                    "prerequisite to enable automatic resolution."
+                )
+            )
+            banner.setStyleSheet(
+                f"color: {c('amber')}; background: {rgba('amber', 0.07)}; "
+                f"border: 1px solid {rgba('amber', 0.24)}; border-radius: 8px; "
+                f"padding: 8px 10px; font-size: {fs(10)}px;"
+            )
+            self.content.addWidget(banner)
+
+        requirements = (
+            "Undefined · dependency required"
+            if undefined
+            else gate_summary(self.view.snapshot, self.view.evaluation, self.ref)
+        )
+        meta = [
+            ("Requirements", requirements),
+            ("Created", fmt_date(project.created_at)),
+        ]
+        for key, value in meta: self.content.addWidget(_kv(key, value))
+        self._render_dependencies()
 
     def _shelve(self, project_id: str) -> None:
         self.commit_note()
@@ -701,7 +736,19 @@ class InspectorPanel(QFrame):
             return
         self.mutated.emit("Project reactivated · dependencies re-evaluated")
 
-    # ------------------------------------------------------------- condition
+    def _reopen_project(self, project_id: str) -> None:
+        if not confirm_dialog(
+            self,
+            "Reopen project?",
+            "Old satisfied dependencies will be cleared and requirements reset to Undefined so the project stays active.",
+            confirm_text="Reopen",
+        ): return
+        try: self.service.reopen_project(project_id)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Project reopened · requirements reset to Undefined")
+# ------------------------------------------------------------- condition
     def _render_condition(self) -> None:
         assert self.ref is not None and self.view is not None
         condition = self.view.snapshot.conditions.get(self.ref.id)
@@ -715,21 +762,16 @@ class InspectorPanel(QFrame):
                 "CONDITION · EXTERNAL FACT",
                 condition_truth_label(value),
                 "true" if value is True else ("false" if value is False else "unknown"),
+                kind_key="condition",
             )
         )
-        self.content.addWidget(_kv("Value", condition_truth_label(value)))
-        self.content.addWidget(_kv("Created", fmt_relative(condition.created_at)))
+        self.content.addWidget(_kv("Created", fmt_date(condition.created_at)))
         attached = self.view.snapshot.attached_preconditions(condition.id)
         self.content.addWidget(_kv("Attached targets", str(len(attached))))
-
         self.content.addWidget(SectionLabel("Manual evaluation"))
         row = QHBoxLayout()
         row.setSpacing(6)
-        for label, tone, target in (
-            ("TRUE", "green", True),
-            ("FALSE", "red", False),
-            ("UNKNOWN", "muted", None),
-        ):
+        for label, tone, target in (("TRUE", "green", True), ("FALSE", "red", False), ("UNKNOWN", "muted", None)):
             button = QPushButton(label)
             button.setCheckable(True)
             button.setChecked(value is target)
@@ -770,8 +812,7 @@ class InspectorPanel(QFrame):
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Condition value updated")
-
-    # ------------------------------------------------------------ dependencies
+# ------------------------------------------------------------ dependencies
     def _render_dependencies(self) -> None:
         if self.ref is None or self.view is None or self.ref.kind is NodeKind.CONDITION: return
         snapshot = self.view.snapshot
@@ -783,16 +824,11 @@ class InspectorPanel(QFrame):
         else:
             project = snapshot.projects.get(self.ref.id)
             editable = bool(project and project.current_state is not ProjectState.RESOLVED)
-
         undefined_project = False
         if self.ref.kind is NodeKind.PROJECT:
             project = snapshot.projects.get(self.ref.id)
             undefined_project = bool(project and project.resolution_conditions_unknown)
-
         count = snapshot.dependency_count(self.ref)
-        # An undefined Project has no dependency definition at all. A plain em
-        # dash matches the "Satisfied: —" metadata row above; the ∅ glyph
-        # renders as a missing-glyph box in Segoe UI's uppercase SectionLabel.
         header_count = "\u2014" if undefined_project else str(count)
         self.content.addWidget(Divider())
         self.content.addWidget(SectionLabel(f"Dependencies · {header_count}"))
@@ -803,7 +839,6 @@ class InspectorPanel(QFrame):
                     "reactivate the record to change its requirements."
                 )
             )
-
         preconditions = sorted(
             snapshot.preconditions_for(self.ref),
             key=lambda cid: snapshot.conditions[cid].display_name.casefold()
@@ -812,15 +847,10 @@ class InspectorPanel(QFrame):
         )
         prerequisites = sorted(
             snapshot.prerequisites_for(self.ref),
-            key=lambda source: (
-                source.kind.value,
-                snapshot.get_name(source).casefold(),
-            ),
+            key=lambda source: (source.kind.value, snapshot.get_name(source).casefold()),
         )
-
-        # Sub-headers only exist when their group actually has attached items.
         if preconditions:
-            self.content.addWidget(_sub_label("PRECONDITIONS · 3VL EXTERNAL FACTS"))
+            self.content.addWidget(_sub_label("PRECONDITIONS"))
             for condition_id in preconditions:
                 condition = snapshot.conditions.get(condition_id)
                 if condition is None: continue
@@ -845,9 +875,8 @@ class InspectorPanel(QFrame):
                     remove.clicked.connect(lambda _=False, cid=condition_id: self._remove_precondition(self.ref, cid))
                     layout.addWidget(remove)
                 self.content.addWidget(row)
-
         if prerequisites:
-            self.content.addWidget(_sub_label("PREREQUISITES · 2VL INTERNAL STATES"))
+            self.content.addWidget(_sub_label("PREREQUISITES"))
             for source in prerequisites:
                 status = evaluation.for_ref(self.ref)
                 value = status.prerequisite_values.get(source) if status else False
@@ -874,97 +903,12 @@ class InspectorPanel(QFrame):
                     layout.addWidget(remove)
                 self.content.addWidget(row)
 
-        if editable:
-            candidates: list[tuple[str, tuple[str, str]]] = []
-            for condition in sorted(
-                snapshot.conditions.values(),
-                key=lambda item: item.display_name.casefold(),
-            ):
-                if condition.id in preconditions: continue
-                candidates.append((f"Condition · {condition.display_name}", ("precondition", condition.id)))
-            for ref in sorted(
-                (
-                    ref
-                    for ref in snapshot.all_refs()
-                    if ref.kind is not NodeKind.CONDITION and ref != self.ref
-                ),
-                key=lambda item: (
-                    item.kind.value,
-                    snapshot.get_name(item).casefold(),
-                ),
-            ):
-                if ref in prerequisites: continue
-                candidates.append((f"{ref.kind.label} · {snapshot.get_name(ref)}", ("prerequisite", ref.key)))
-
-            if count == 0:
-                self.content.addWidget(
-                    _empty_line(
-                        "No dependencies attached · choose a Condition (precondition) "
-                        "or a Task/Project (prerequisite)."
-                    )
-                )
-            if candidates:
-                combo = QComboBox()
-                # Long candidate titles must never widen the Inspector. The
-                # combo shrinks to the available row width and elides instead.
-                combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-                combo.setMinimumContentsLength(14)
-                combo.setMinimumWidth(0)
-                combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-                combo.setMaxVisibleItems(12)
-                for label, payload in candidates: combo.addItem(label, payload)
-                combo.view().setMinimumWidth(0)
-                combo.view().setTextElideMode(Qt.TextElideMode.ElideRight)
-                combo.setToolTip(
-                    "Attach a Condition as a 3VL precondition, or a Task/Project as "
-                    "a 2VL prerequisite."
-                )
-                add_row = QHBoxLayout()
-                add_row.setSpacing(6)
-                add_row.addWidget(combo, 1)
-                add = QPushButton("Attach")
-                add.setToolTip("Attach the selected dependency to this record")
-                add.clicked.connect(lambda _=False, cb=combo: self._attach_from_combo(cb.currentData()))
-                add_row.addWidget(add, 0)
-                self.content.addLayout(add_row)
-
-        status = evaluation.for_ref(self.ref)
-        if status and status.blockers:
-            self.content.addWidget(_sub_label("UNRESOLVED BARRIERS"))
-            for blocker in status.blockers[:6]:
-                line = _wrap_label(QLabel(f"• {blocker}"))
-                line.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
-                self.content.addWidget(line)
-
-    def _attach_from_combo(self, payload: tuple[str, str] | None) -> None:
-        if not payload or self.ref is None: return
-        kind, value = payload
-        if kind == "precondition": self._add_precondition(value)
-        else: self._add_prerequisite(value)
-
-    def _add_precondition(self, condition_id: str | None) -> None:
-        if not condition_id or self.ref is None: return
-        try: self.service.connect(NodeRef(NodeKind.CONDITION, condition_id), self.ref)
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Precondition attached")
-
     def _remove_precondition(self, target: NodeRef, condition_id: str) -> None:
         try: self.service.remove_precondition(target.kind, target.id, condition_id)
         except EFOSError as exc:
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Precondition detached · downstream re-evaluated")
-
-    def _add_prerequisite(self, source_key: str | None) -> None:
-        if not source_key or self.ref is None: return
-        source = NodeRef.parse(source_key)
-        try: self.service.connect(source, self.ref)
-        except EFOSError as exc:
-            self.toast_requested.emit(str(exc), "error")
-            return
-        self.mutated.emit("Prerequisite attached")
 
     def _remove_prerequisite(self, target: NodeRef, source: NodeRef) -> None:
         try: self.service.remove_prerequisite(target.kind, target.id, source)
@@ -973,7 +917,7 @@ class InspectorPanel(QFrame):
             return
         self.mutated.emit("Prerequisite detached · downstream re-evaluated")
 
-    # ------------------------------------------------------------------ notes
+# ------------------------------------------------------------------ notes
     def _render_notes(self) -> None:
         if self.ref is None: return
         self.content.addWidget(Divider())
@@ -989,7 +933,6 @@ class InspectorPanel(QFrame):
         trash.clicked.connect(self._delete_note)
         header.addWidget(trash)
         self.content.addLayout(header)
-
         self._saved_note = self.service.get_note(self.ref)
         self._note_edit = NoteEdit()
         self._note_edit.setPlaceholderText(
@@ -1005,7 +948,7 @@ class InspectorPanel(QFrame):
 
     def _on_note_focus_lost(self) -> None: QTimer.singleShot(0, lambda: self.commit_note(announce=False))
 
-    # ------------------------------------------------------------- docs
+# ------------------------------------------------------------- docs
     def _render_docs(self) -> None:
         self.content.addWidget(Divider())
         self.content.addWidget(SectionLabel("Dependency model"))
@@ -1042,19 +985,14 @@ class InspectorPanel(QFrame):
                 "remove a dependency · Drag from the right-hand port to connect."
             )
         )
-        gestures.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
+        gestures.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
         self.content.addWidget(gestures)
-
-    # ---------------------------------------------------------------- delete
+# ---------------------------------------------------------------- delete
     def _render_delete_for_ref(self) -> None:
         """Render the destructive action at the very bottom of the inspector."""
         if self.ref is None or self.view is None: return
         name = self.view.snapshot.get_name(self.ref)
-        noun = {
-            NodeKind.TASK: "task",
-            NodeKind.PROJECT: "project",
-            NodeKind.CONDITION: "condition",
-        }.get(self.ref.kind, "record")
+        noun = {NodeKind.TASK: "task", NodeKind.PROJECT: "project", NodeKind.CONDITION: "condition"}.get(self.ref.kind, "record")
         self._render_delete(noun, name)
 
     def _render_delete(self, noun: str, name: str) -> None:
@@ -1085,7 +1023,6 @@ class InspectorPanel(QFrame):
         self.mutated.emit(f"{noun.title()} deleted")
 
 def _wrap_label(label: QLabel) -> QLabel:
-    """Make a long label wrap to the real Inspector width instead of expanding it."""
     label.setWordWrap(True)
     label.setMinimumWidth(0)
     label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
