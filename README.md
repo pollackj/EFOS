@@ -31,8 +31,8 @@ is required at runtime.
   editing, recurrence, schedules, temporal availability, dependency attachment,
   deferral, and shelving; Flow carries the canvas plus its Auto layout, Fit,
   Zoom out, and Zoom in tools.
-- **Shared Inspector** — the right-hand pane is a draggable 300–420 px surface
-  (Settings presets: 300 / 360 / 420 px) reused by Manage, Flow, Registry, and
+- **Shared Inspector** — the right-hand pane is a draggable 360–420 px surface
+  (Settings presets: 360 / 390 / 420 px) reused by Manage, Flow, Registry, and
   the Assistant. Its notes save on focus blur.
 - **Sortable Registry** — All/Tasks/Projects/Conditions filters, typed column
   sorting, autocomplete search, and completed/deferred history. Tasks open
