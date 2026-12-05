@@ -101,7 +101,7 @@ $exe = $targetExe
 $readme = @"
 EFOS - Executive Function Optimization System
 =============================================
-Version 2.1.0
+Version 2.4.0
 
 Run: double-click EFOS.exe
 
@@ -114,6 +114,31 @@ Temporal availability is separate: every new task defaults to 24/7, and an
 optional availability dialog can restrict a task to selected weekdays and time
 windows (including multiple windows per day). Availability never changes task
 status, completion, project resolution, scheduling, or recurrence.
+
+Deadlines
+---------
+A task or a project may carry an optional deadline: a required date with an
+optional time. Deadlines are informational target metadata and are independent
+of availability and schedule. On a recurring task the deadline belongs to the
+Recurrence Series template: each successor execution advances the deadline from
+its own scheduled occurrence (for example a December 4 monthly execution with a
+December 6 deadline is followed by a January 4 execution with a January 6
+deadline). Missing a deadline never blocks or defers a task, resolves or shelves
+a project, or triggers any automatic transition. Deadlines appear on the calendar
+as red all-day markers above the hourly grid; only active entities' deadlines are
+shown, while the stored value survives completion, deferral, resolution, and
+shelving.
+
+Recurring tasks
+---------------
+A recurring task is governed by an internal Recurrence Series. Each occurrence
+is a distinct execution Task with its own identity and history. A fixed
+four-hour grace period automatically defers an execution that is not completed;
+completion or deferral immediately creates the next scheduled execution. A
+seven-day correction period then finalizes the outcome, updates the Series
+counters, keeps the history in the append-only event ledger, and deletes the
+execution Task. Missed occurrences while EFOS was closed are skipped rather
+than backfilled.
 
 Configuration
 -------------
@@ -129,13 +154,19 @@ project's release\ folder. Keep the .env file out of shared distributions.
 
 Database
 --------
-The canonical EFOS 2.1.0 schema is created automatically the first time the
-selected database is empty. An existing EFOS 2.0.0 database is upgraded
-additively on startup: public.task_availability_windows is created and
-schema_meta is bumped to 2.1.0 without dropping or recreating existing tables.
-A partially-created or mismatched EFOS schema is refused rather than modified.
-First launch may require one-time administrative credentials; daily runtime can
-use a separate low-privilege application role.
+The canonical EFOS 2.4.0 schema is created automatically the first time the
+selected database is empty. An existing EFOS 2.3.0 database is upgraded at
+startup; a 2.2.0 database passes through the 2.3.0 step first, 2.1.0 through
+2.2.0 and 2.3.0, and 2.0.0 through the full chain. The row-preserving chain
+creates the Recurrence Series and template tables, migrates existing recurrence
+rules, notes, availability, and dependency templates, retires the legacy
+recurrence-rule table and is_recurring column, adds the optional deadline
+columns, moves recurring Deadlines into the Series template, removes the old
+"no Deadline on a recurring Task" constraint, and bumps schema_meta to 2.4.0.
+Existing Tasks, Projects, dependencies, notes, and the event ledger are
+preserved. A partially-created or mismatched EFOS schema is refused rather than
+modified. First launch may require one-time administrative credentials; daily
+runtime can use a separate low-privilege application role.
 
 Google Calendar
 ---------------

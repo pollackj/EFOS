@@ -48,7 +48,6 @@ def seed(service: EFOSService) -> None:
         "Audit component inventory",
         start=_dt(today, 13, 0),
         end=_dt(today, 14, 0),
-        is_recurring=True,
     )
     architecture = service.create_task(
         "Architecture review block",

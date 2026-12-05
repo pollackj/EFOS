@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 
 from ..config import APP_DISPLAY_NAME, APP_VERSION, AppConfig, load_ui_state, save_ui_state
 from ..errors import EFOSError
+from ..logic import ref_in_dashboard, ref_in_registry
 from ..models import ConnectionStatus, NodeKind, NodeRef, Project
 from ..scheduler import BackgroundScheduler
 from ..service import EFOSService, WorkspaceView
@@ -47,9 +48,9 @@ from .widgets import Badge, BrandHeader, NavButton, StatusDot, SuggestedFocusCar
 PAGE_META = [
     ("OVERVIEW", "Workspace snapshot", "Your current endeavors at a glance"),
     ("WORKSPACE", "Dashboard", "Manage active items and map dependency chains."),
-    ("REGISTRY", "Canonical record", "Every task, project, and condition in one sortable grid."),
+    ("REGISTRY", "Canonical record", "Completed, deferred, resolved, and shelved records plus Conditions."),
     ("REASONING", "AI assistant", "Grounded two-pass routing over the live workspace."),
-    ("SCHEDULE", "Calendar", "Local tasks and synchronized Google Calendar events."),
+    ("SCHEDULE", "Calendar", "Local tasks, deadlines, and synchronized Google Calendar events."),
 ]
 
 class TitleBar(QFrame):
@@ -125,7 +126,6 @@ class TitleBar(QFrame):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
-
 
 class ResizeHandle(QWidget):
     def __init__(self, owner: "MainWindow", edges: Qt.Edge, cursor: Qt.CursorShape):
@@ -224,18 +224,14 @@ class MainWindow(QMainWindow):
         central = QWidget()
         central.setObjectName("Root")
         central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        central.setStyleSheet(f"QWidget#Root {{ background: {c('bg')}; }}")
+        central.setStyleSheet(f"QWidget#Root {{background: {c('bg')}}}")
         
         # 2. Build the top-level outer border frame layer
         border_frame = QFrame()
         border_frame.setObjectName("GlobalBorderChassis")
         border_frame.setStyleSheet(
             f"""
-            #GlobalBorderChassis {{
-                border: 1px solid #3A3D42;
-                border-radius: 4px;
-                background-color: {c('bg')};
-            }}
+            #GlobalBorderChassis {{border: 1px solid #3A3D42; border-radius: 4px; background-color: {c('bg')}}}
             QWidget#Root {{border-radius: 3px;}}
             """
         )
@@ -295,6 +291,8 @@ class MainWindow(QMainWindow):
         self.dashboard = DashboardPage(self.service, self.layout_store)
         self.registry = RegistryPage(self.service)
         self.chat = ChatPage(self.service)
+        self.chat.create_requested.connect(self.create_entity)
+        self.chat.toast_requested.connect(self.show_toast)
         self.calendar = CalendarPage(self.service)
         self.pages = [self.overview, self.dashboard, self.registry, self.chat, self.calendar]
         for page in self.pages: self.stack.addWidget(page)
@@ -307,7 +305,6 @@ class MainWindow(QMainWindow):
         self.dashboard.mutated.connect(self.on_mutated)
         self.dashboard.toast_requested.connect(self.show_toast)
         self.registry.create_requested.connect(self.create_entity)
-        self.registry.open_flow.connect(self.open_in_flow)
         self.registry.mutated.connect(self.on_mutated)
         self.registry.toast_requested.connect(self.show_toast)
         self.calendar.open_node.connect(self.open_node)
@@ -337,13 +334,7 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         group.setExclusive(True)
         self.nav_buttons = []
-        definitions = [
-            ("Overview", "grid"),
-            ("Dashboard", "flow"),
-            ("Registry", "registry"),
-            ("Assistant", "chat"),
-            ("Calendar", "calendar"),
-        ]
+        definitions = [("Overview", "grid"), ("Dashboard", "flow"), ("Registry", "registry"), ("Assistant", "chat"), ("Calendar", "calendar")]
         for index, (label, icon_name) in enumerate(definitions):
             button = NavButton(label, icon_name)
             button.setToolTip(f"{label}  ·  Ctrl+{index + 1}")
@@ -356,8 +347,6 @@ class MainWindow(QMainWindow):
         self.focus_card.clicked.connect(self.open_recommendation)
         layout.addWidget(self.focus_card)
         layout.addStretch(1)
-        # Settings mirrors the workspace NavButton geometry and styling so it
-        # shares the exact left gutter, icon size, weight, and hover state.
         self.settings_button = NavButton("Settings", "settings", checkable=False)
         self.settings_button.setToolTip(
             "Open settings · appearance (Dark/Graphite/Slate), default landing "
@@ -370,8 +359,6 @@ class MainWindow(QMainWindow):
     def _header(self) -> QWidget:
         header = QFrame()
         header.setObjectName("Header")
-        # The eyebrow, 24 px page title, and subtitle stack must fit without
-        # clipping at every text-size preset, so the bar grows with fs().
         header.setFixedHeight(max(84, fs(84)))
         layout = QHBoxLayout(header)
         layout.setContentsMargins(26, 8, 22, 8)
@@ -391,23 +378,10 @@ class MainWindow(QMainWindow):
         self.page_subtitle.setStyleSheet(f"color: {c('muted')}; font-size: {fs(11)}px;")
         titles.addWidget(self.page_subtitle)
         layout.addLayout(titles, 1)
-        self.header_links = Badge("0 LINKS", "accent")
-        layout.addWidget(self.header_links)
         self.clock = QLabel()
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.clock.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px;")
         layout.addWidget(self.clock)
-        recompute = QPushButton("Recompute")
-        recompute.setIcon(icon("refresh", c("muted"), 15))
-        recompute.setToolTip("Re-evaluate every dependency gate now (Ctrl+R)")
-        recompute.clicked.connect(self.recompute)
-        layout.addWidget(recompute)
-        self.new_button = QPushButton("New")
-        self.new_button.setProperty("variant", "primary")
-        self.new_button.setIcon(icon("plus", "#FFFFFF", 15))
-        self.new_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.new_button.clicked.connect(self._new_menu)
-        layout.addWidget(self.new_button)
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._tick_clock)
         self._clock_timer.start(30000)
@@ -456,10 +430,7 @@ class MainWindow(QMainWindow):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
             shortcut.activated.connect(lambda i=index: self.set_page(i))
         QShortcut(QKeySequence("Ctrl+N"), self).activated.connect(lambda: self.create_entity(NodeKind.TASK))
-        QShortcut(QKeySequence("Ctrl+R"), self).activated.connect(self.recompute)
-        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(
-            lambda: (self.set_page(3), self.chat.composer.setFocus())
-        )
+        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(lambda: (self.set_page(3), self.chat.composer.setFocus()))
         QShortcut(QKeySequence("Ctrl+,"), self).activated.connect(self.open_settings)
 
     def _tick_clock(self) -> None:
@@ -470,28 +441,18 @@ class MainWindow(QMainWindow):
     def refresh_all(self, *, initial: bool = False, message: str | None = None) -> None:
         try: view = self.service.load_view()
         except EFOSError as exc:
-            self._apply_connection(
-                ConnectionStatus(False, self.config.db_host, self.config.db_port, self.config.db_name, str(exc))
-            )
+            self._apply_connection(ConnectionStatus(False, self.config.db_host, self.config.db_port, self.config.db_name, str(exc)))
             self.show_toast(str(exc), "error")
             return
         self._apply_view(view, initial=initial, message=message)
         self._process_project_resolution_candidates()
 
-    def _apply_view(
-        self,
-        view: WorkspaceView,
-        *,
-        initial: bool = False,
-        message: str | None = None,
-    ) -> None:
+    def _apply_view(self, view: WorkspaceView, *, initial: bool = False, message: str | None = None) -> None:
         self.view = view
         for page in self.pages:
             try: page.refresh(view)
             except Exception as exc:  # pragma: no cover - defensive
                 self.show_toast(f"{type(exc).__name__}: {exc}", "error")
-        snapshot = view.snapshot
-        self.header_links.setText(f"{snapshot.count_edges()} LINKS")
         self.focus_card.set_recommendation(view.recommendation)
         self._apply_connection(ConnectionStatus(True, self.config.db_host, self.config.db_port, self.config.db_name))
         if message: self.show_toast(message, "success")
@@ -542,24 +503,13 @@ class MainWindow(QMainWindow):
                     return
                 try: view = self.service.load_view()
                 except EFOSError as exc:
-                    self._apply_connection(
-                        ConnectionStatus(
-                            False,
-                            self.config.db_host,
-                            self.config.db_port,
-                            self.config.db_name,
-                            str(exc),
-                        )
-                    )
+                    self._apply_connection(ConnectionStatus(False, self.config.db_host, self.config.db_port, self.config.db_name, str(exc)))
                     self.show_toast(str(exc), "error")
                     return
                 self._apply_view(view)
-                if decision:
-                    self.show_toast(f"Project resolved · {candidate.name}", "success")
-                else:
-                    self.show_toast(f"Requirements cleared · {candidate.name}", "info")
-        finally:
-            self._processing_resolution_candidates = False
+                if decision: self.show_toast(f"Project resolved · {candidate.name}", "success")
+                else: self.show_toast(f"Requirements cleared · {candidate.name}", "info")
+        finally: self._processing_resolution_candidates = False
 
     def _prompt_project_resolution(self, project: Project) -> bool | None:
         status = (
@@ -567,11 +517,7 @@ class MainWindow(QMainWindow):
             if self.view is not None
             else None
         )
-        dialog = ProjectResolutionDialog(
-            project.name,
-            requirement_count=status.total if status is not None else 0,
-            parent=self,
-        )
+        dialog = ProjectResolutionDialog(project.name, requirement_count=status.total if status is not None else 0, parent=self)
         result = dialog.exec()
         if dialog.choice is not None: return dialog.choice
         # Accepting without a recorded button choice (for example a test double
@@ -583,20 +529,10 @@ class MainWindow(QMainWindow):
         self.db_dot.set_color(c("green") if status.connected else c("red"))
         self.db_meta.setText(status.endpoint if status.connected else "not connected")
         self.db_meta.setStyleSheet(f"color: {c('muted') if status.connected else c('red')}; font-size: {fs(9)}px;")
-        if self._db_connected is True and not status.connected:
-            self.show_toast("PostgreSQL disconnected. Showing the last cached view.", "error")
+        if self._db_connected is True and not status.connected: self.show_toast("PostgreSQL disconnected. Showing the last cached view.", "error")
         self._db_connected = status.connected
 
     def on_mutated(self, message: str) -> None: self.refresh_all(message=message)
-
-    def recompute(self) -> None:
-        try: view = self.service.refresh()
-        except EFOSError as exc:
-            self.show_toast(str(exc), "error")
-            return
-        self.refresh_all()
-        if view.changes: self.show_toast(f"{len(view.changes)} derived transitions applied", "success")
-        else: self.show_toast("All dependency barriers are stable", "info")
 
     # ------------------------------------------------------------ connection
     def _probe_connection(self) -> None:
@@ -613,17 +549,18 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------- scheduler
     def _pulse_completed(self, results, timestamp, changes) -> None:
-        fired = [item for item in results if item[2] == "reset"]
-        blocked = [item for item in results if item[2] == "blocked by dependencies"]
         if not results and not changes: return
         # Every scheduler refresh flows through refresh_all(), so its candidate
         # gate runs like every other refresh path.
-        if fired: self.refresh_all(message=f"Recurrence reset · {', '.join(item[1] for item in fired)}")
-        elif changes:
+        if results:
+            names = ", ".join(item[1] for item in results[:2])
+            suffix = "…" if len(results) > 2 else ""
+            summary = results[0][2]
+            self.refresh_all(message=f"Recurring tasks · {summary} · {names}{suffix}")
+        else:
             names = ", ".join(change.name for change in changes[:2])
             suffix = "…" if len(changes) > 2 else ""
             self.refresh_all(message=f"Derived transition · {names}{suffix}")
-        elif blocked: self.show_toast("Recurring reset blocked by unresolved dependencies (logged).", "info")
 
     # ---------------------------------------------------------------- calendar
     def _periodic_sync(self) -> None:
@@ -657,20 +594,18 @@ class MainWindow(QMainWindow):
         self.set_page(1)
         self.dashboard.select_manage(ref)
 
-    def open_in_flow(self, ref: NodeRef) -> None:
-        if not self.flush_notes(): return
-        self.set_page(1)
-        visible = self.dashboard.select_flow(ref)
-        if not visible:
-            self.show_toast(
-                "Completed and deferred tasks are hidden from the canvas; they remain "
-                "visible in the Registry.",
-                "info",
-            )
-
     def open_recommendation(self) -> None:
         recommendation = self.view.recommendation if self.view else None
         if recommendation is None: return
+        snapshot = self.view.snapshot if self.view is not None else None
+        # A revisit candidate can be Registry-only (a Shelved Project). Route it
+        # to the workspace that actually owns it instead of opening a selection
+        # the Dashboard would immediately invalidate.
+        if (snapshot is not None and not ref_in_dashboard(snapshot, recommendation.ref) and ref_in_registry(snapshot, recommendation.ref)):
+            if not self.flush_notes(): return
+            self.set_page(2)
+            self.registry.open_ref(recommendation.ref)
+            return
         self.open_node(recommendation.ref)
 
     # -------------------------------------------------------------- actions
@@ -692,8 +627,7 @@ class MainWindow(QMainWindow):
         try:
             if kind is NodeKind.TASK: new_id = self.service.create_task(values["name"])
             elif kind is NodeKind.PROJECT: new_id = self.service.create_project(values["name"])
-            else:
-                new_id = self.service.create_condition(values["name"], evaluation_state=values.get("evaluation_state"))
+            else: new_id = self.service.create_condition(values["name"], evaluation_state=values.get("evaluation_state"))
         except EFOSError as exc:
             self.show_toast(str(exc), "error")
             return
@@ -813,6 +747,12 @@ class MainWindow(QMainWindow):
         flow_state: dict | None = None,
     ) -> None:
         if flow_state is None: flow_state = self._capture_flow_state()
+        previous_linked = (
+            self.dashboard.linked_selection
+            if hasattr(self, "dashboard")
+            else True
+        )
+        previous_flow = self.dashboard.flow_ref if hasattr(self, "dashboard") else None
         previous_size = self.size()
         old_central = self.takeCentralWidget()
         if hasattr(self, "_clock_timer") and self._clock_timer is not None:
@@ -831,7 +771,15 @@ class MainWindow(QMainWindow):
         if hasattr(self, "toast") and self.toast is not None: self.toast.deleteLater()
         self.toast = Toast(self)
         self.refresh_all()
+        self.dashboard.set_linked_selection(previous_linked, adopt=False)
         if selected is not None and self.view is not None: self.dashboard.select_manage(selected)
+        if (
+            not previous_linked
+            and previous_flow is not None
+            and previous_flow != self.dashboard.flow_ref
+        ):
+            # Restore the independent Flow selection without forcing the tab.
+            self.dashboard.flow.select_ref(previous_flow)
         self.dashboard.stack.setCurrentIndex(manage_tab)
         self.dashboard.tabs.select(manage_tab, emit=False)
         if thread and self.view is not None:
@@ -984,16 +932,11 @@ class MainWindow(QMainWindow):
         splitters = self._inspector_splitters()
         if not splitters: return
         visible = [splitter for splitter in splitters if splitter.isVisible()]
-        if not visible:
-            # No workspace pane is on screen (for example the Overview page).
-            # Keep the persisted width rather than reading a placeholder size.
-            return
+        if not visible: return
         chosen = visible[0]
         sizes = chosen.sizes()
         if len(sizes) >= 2 and sizes[1] > 0:
             self._inspector_width = self._clamp_inspector_width(sizes[1])
-            # Propagate a drag to every page so the Inspector/Query pane keeps
-            # the same width when the user switches workspaces.
             self._apply_inspector_width(self._inspector_width)
 
     def _wire_inspector_splitters(self) -> None:

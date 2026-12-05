@@ -26,7 +26,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsScene, QGraphicsView)
 
 from ..formatting import fmt_datetime
-from ..logic import condition_truth_label
+from ..logic import condition_truth_label, project_in_dashboard, task_in_dashboard
 from ..models import (
     Condition,
     Edge,
@@ -567,9 +567,9 @@ class FlowScene(QGraphicsScene):
             saved = self.layout_store.positions()
             refs: list[NodeRef] = []
             for task in snapshot.tasks.values():
-                if task.current_state.is_active: refs.append(NodeRef(NodeKind.TASK, task.id))
+                if task_in_dashboard(task): refs.append(NodeRef(NodeKind.TASK, task.id))
             for project in snapshot.projects.values():
-                if project.current_state.is_open: refs.append(NodeRef(NodeKind.PROJECT, project.id))
+                if project_in_dashboard(project): refs.append(NodeRef(NodeKind.PROJECT, project.id))
             for condition in snapshot.conditions.values(): refs.append(NodeRef(NodeKind.CONDITION, condition.id))
             positions: dict[str, tuple[float, float]] = {}
             missing = [ref for ref in refs if ref.key not in saved]

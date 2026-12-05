@@ -7,15 +7,17 @@ from PyQt6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    pyqtProperty,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen
+from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -23,6 +25,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..models import NodeKind
 from .icons import brand_pixmap, dotted_line_pixmap, icon
 from .theme import c, display_font, fs, rgba
 
@@ -92,6 +95,162 @@ class InspectorSplitter(QSplitter):
     def showEvent(self, event):  # type: ignore[no-untyped-def]
         super().showEvent(event)
         self._apply_pane_width()
+
+
+class LabeledPillToggle(QWidget):
+    """Bare toggle switch with flanking labels (LINK on left, UNLINK on right)."""
+
+    toggled = pyqtSignal(bool)
+
+    def __init__(
+        self,
+        on_label: str = "LINK",
+        off_label: str = "UNLINK",
+        *,
+        checked: bool = True,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._on_label = on_label
+        self._off_label = off_label
+        self._checked = bool(checked)
+        # checked=True -> LINK (left, 0.0); checked=False -> UNLINK (right, 1.0)
+        self._thumb_pos = 0.0 if self._checked else 1.0
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setFixedHeight(30)
+
+        self._anim = QPropertyAnimation(self, b"thumbPos", self)
+        self._anim.setDuration(150)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._recompute_width()
+
+    def _recompute_width(self) -> None:
+        font = QFont("Segoe UI", fs(10), QFont.Weight.Bold)
+        metrics = QFontMetricsF(font)
+        left_w = metrics.horizontalAdvance(self._on_label)
+        right_w = metrics.horizontalAdvance(self._off_label)
+        # Left pad (4) + left_w + gap (8) + track (42) + gap (8) + right_w + right pad (4)
+        total = int(8 + left_w + 16 + 42 + right_w)
+        self.setFixedWidth(max(132, total))
+
+    @pyqtProperty(float)
+    def thumbPos(self) -> float: return self._thumb_pos
+
+    @thumbPos.setter
+    def thumbPos(self, value: float) -> None:
+        self._thumb_pos = float(value)
+        self.update()
+
+    def isChecked(self) -> bool: return self._checked
+
+    def setChecked(self, checked: bool, *, emit: bool = False) -> None:
+        target = bool(checked)
+        if self._checked == target: return
+        self._checked = target
+        self._anim.stop()
+        self._anim.setStartValue(self._thumb_pos)
+        self._anim.setEndValue(0.0 if target else 1.0)
+        self._anim.start()
+        if emit: self.toggled.emit(self._checked)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.setChecked(not self._checked, emit=True)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        h = float(self.height())
+        font = QFont("Segoe UI", fs(10), QFont.Weight.Bold)
+        metrics = QFontMetricsF(font)
+        left_w = metrics.horizontalAdvance(self._on_label)
+        right_w = metrics.horizontalAdvance(self._off_label)
+
+        pad_x = 4.0
+        gap = 8.0
+        track_w = 42.0
+        track_x = pad_x + left_w + gap
+        mid_y = h / 2.0
+
+        # Left label ("LINK"): bright when checked, muted when unchecked
+        painter.setFont(font)
+        painter.setPen(QColor(c("text") if self._checked else c("faint")))
+        painter.drawText(QRectF(pad_x, 0.0, left_w, h), Qt.AlignmentFlag.AlignCenter, self._on_label)
+
+        # Horizontal line track between LINK and UNLINK
+        line_color = QColor(c("accent")) if self._checked else QColor(c("border_hi"))
+        painter.setPen(QPen(line_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(
+            int(track_x + 2),
+            int(mid_y),
+            int(track_x + track_w - 2),
+            int(mid_y),
+        )
+
+        # Rounded-rectangle slider sitting on the line
+        thumb_w = 22.0
+        thumb_h = 12.0
+        thumb_travel = track_w - thumb_w
+        thumb_x = track_x + self._thumb_pos * thumb_travel
+        thumb_y = mid_y - (thumb_h / 2.0)
+        thumb_rect = QRectF(thumb_x, thumb_y, thumb_w, thumb_h)
+
+        grad = QLinearGradient(thumb_rect.topLeft(), thumb_rect.bottomLeft())
+        if self._checked:
+            grad.setColorAt(0.0, QColor(c("accent")).lighter(120))
+            grad.setColorAt(1.0, QColor(c("accent")))
+            border = QColor(c("accent")).lighter(135)
+        else:
+            grad.setColorAt(0.0, QColor(c("surface_3")))
+            grad.setColorAt(1.0, QColor(c("surface_2")))
+            border = QColor(c("border_hi"))
+        painter.setPen(QPen(border, 1.0))
+        painter.setBrush(grad)
+        painter.drawRoundedRect(thumb_rect, 4.0, 4.0)
+
+        # Right label ("UNLINK"): always muted/unhighlighted even when selected
+        painter.setPen(QColor(c("muted") if not self._checked else c("faint")))
+        painter.drawText(
+            QRectF(track_x + track_w + gap, 0.0, right_w, h),
+            Qt.AlignmentFlag.AlignCenter,
+            self._off_label,
+        )
+        painter.end()
+
+
+class NewEntityButton(QPushButton):
+    """Consistent '+ New' primary button with Task / Project / Condition menu."""
+
+    create_requested = pyqtSignal(object)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__("New", parent)
+        self.setProperty("variant", "primary")
+        self.setIcon(icon("plus", "#FFFFFF", 15))
+        self.setMinimumHeight(34)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        menu = QMenu(self)
+        menu.addAction(
+            icon("task", c("task"), 14),
+            "New task",
+            lambda: self.create_requested.emit(NodeKind.TASK),
+        )
+        menu.addAction(
+            icon("project", c("project"), 14),
+            "New project",
+            lambda: self.create_requested.emit(NodeKind.PROJECT),
+        )
+        menu.addAction(
+            icon("condition", c("condition"), 14),
+            "New condition",
+            lambda: self.create_requested.emit(NodeKind.CONDITION),
+        )
+        self.setMenu(menu)
+
 
 class Card(QFrame):
     clicked = pyqtSignal()

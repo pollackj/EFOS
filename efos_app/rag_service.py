@@ -43,7 +43,8 @@ Hard rules:
 - Only these tables: public.tasks, public.projects, public.conditions,
   public.task_preconditions, public.project_preconditions,
   public.task_prerequisites, public.project_prerequisites,
-  public.task_recurrence_rules, public.notes, public.events, public.calendar_events.
+  public.task_availability_windows, public.notes, public.events,
+  public.calendar_events.
 - Never query information_schema, pg_catalog, or any pg_* object.
 - Use explicit UUID casts, e.g. id = 'UUID'::uuid.
 - Timestamps are timestamp without time zone in local time.
@@ -110,8 +111,7 @@ class RagPipeline:
                 route_reason=(f"local read-only analyzer · {len(items)} ready task(s) selected"),
                 model_calls=0,
             )
-        if not self.config.deepseek_enabled:
-            raise ExternalServiceError("DEEPSEEK_API_KEY is not configured. Add it to the .env profile.")
+        if not self.config.deepseek_enabled: raise ExternalServiceError("DEEPSEEK_API_KEY is not configured. Add it to the .env profile.")
         recent = _recent_history(history)
         route, reason = self._route(question, recent)
         context = self.service.rag_context(view)
@@ -153,10 +153,7 @@ class RagPipeline:
 
     # --------------------------------------------------------------- pass 1
     def _route(self, question: str, history: list[dict[str, str]]) -> tuple[str, str]:
-        messages = [
-            {"role": "system", "content": ROUTER_RULES},
-            {"role": "user", "content": _with_history(question, history)},
-        ]
+        messages = [{"role": "system", "content": ROUTER_RULES}, {"role": "user", "content": _with_history(question, history)}]
         content = self._complete(messages, temperature=0.0, max_tokens=60, json_mode=True)
         payload = _extract_json(content)
         intent = str(payload.get("intent", "")).upper()
@@ -181,7 +178,6 @@ class RagPipeline:
         title = str(payload.get("title", "") or "Query result").strip()[:80]
         if not sql: return "", title
         from .db import validate_readonly_sql
-
         safe_sql = validate_readonly_sql(sql)
         return safe_sql, title
 
@@ -242,8 +238,7 @@ class RagPipeline:
             content = data["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ExternalServiceError("DeepSeek returned an unexpected payload.") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise ExternalServiceError("DeepSeek returned an empty response.")
+        if not isinstance(content, str) or not content.strip(): raise ExternalServiceError("DeepSeek returned an empty response.")
         return content.strip()
 
 def _recent_history(history: Iterable[dict[str, str]] | None) -> list[dict[str, str]]:

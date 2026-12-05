@@ -1,7 +1,7 @@
 """Typed domain records for the EFOS explicit dependency model."""
 from __future__ import annotations
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 from enum import Enum
 from typing import Any, Iterable
 
@@ -97,6 +97,38 @@ class AvailabilityWindow:
     def key(self) -> tuple[int, int, int]: return (self.weekday, self.start_minute, self.end_minute)
 
 @dataclass(frozen=True, slots=True)
+class Deadline:
+    """An optional declared completion target for a non-recurring Task or Project.
+
+    A Deadline always has a date and *optionally* a time. The ``at_time`` field
+    stays ``None`` when the user did not supply a time, so a date-only Deadline
+    is never silently promoted to midnight. A Deadline is informational metadata:
+    it is independent of Availability and Schedule, and missing it never changes
+    Task Status, Project resolution, or any other lifecycle state.
+    """
+
+    on_date: date
+    at_time: time | None = None
+
+    @property
+    def has_time(self) -> bool: return self.at_time is not None
+
+    @property
+    def date(self) -> date: return self.on_date
+
+    @property
+    def time(self) -> time | None: return self.at_time
+
+    @property
+    def starts_at(self) -> datetime:
+        """All-day placement anchor: the date, or its midnight when untimed."""
+        return datetime.combine(self.on_date, self.at_time or time.min)
+
+    def __post_init__(self) -> None:
+        if isinstance(self.on_date, datetime) or not isinstance(self.on_date, date): raise ValueError("A Deadline requires a calendar date.")
+        if self.at_time is not None and not isinstance(self.at_time, time): raise ValueError("A Deadline time must be a time value or None.")
+
+@dataclass(frozen=True, slots=True)
 class Edge:
     source: NodeRef
     target: NodeRef
@@ -109,8 +141,19 @@ class Edge:
     def label(self) -> str: return self.kind.label
 
 @dataclass(slots=True)
-class RecurrenceRule:
-    task_id: str
+class RecurrenceSeries:
+    """Internal structural record governing a succession of Task executions.
+
+    A Series owns the recurrence rule, exactly one mutable Task template, the
+    reference to the single open execution Task, and the finalized completion /
+    deferral counters. It is never a Registry entity, a Dependency Canvas node,
+    or a dependency target. The rule-facing properties (``reset_hour`` and
+    friends, ``by_day_list``, ``summary``) are shared with the Task presentation
+    layer so a current execution still reads like an ordinary Task.
+    """
+
+    id: str
+    template_name: str
     frequency: RecurrenceFrequency = RecurrenceFrequency.WEEKLY
     interval: int = 1
     by_day: str | None = None
@@ -121,8 +164,22 @@ class RecurrenceRule:
     reset_minute: int = 0
     end_hour: int = 19
     end_minute: int = 0
-    last_reset_window: datetime | None = None
+    starts_on: date | None = None
+    next_occurrence_at: datetime | None = None
+    occurrences_created: int = 0
+    current_task_id: str | None = None
+    completed_count: int = 0
+    deferred_count: int = 0
+    active: bool = True
+    template_note: str = ""
     created_at: datetime | None = None
+    updated_at: datetime | None = None
+    # Deadline template: offset in calendar days from each execution's
+    # occurrence date, plus an optional wall-clock time. ``None`` means the
+    # Series has no Deadline. Successor Deadlines are materialized from the
+    # successor's own occurrence date, never copied from the predecessor.
+    template_deadline_offset_days: int | None = None
+    template_deadline_time: time | None = None
 
     @property
     def by_day_list(self) -> list[str]: return [value for value in (self.by_day or "").split(",") if value]
@@ -156,12 +213,35 @@ class Task:
     created_at: datetime | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
-    recurrence: RecurrenceRule | None = None
+    recurrence: RecurrenceSeries | None = None
+    recurrence_finalize_at: datetime | None = None
     availability: list[AvailabilityWindow] = field(default_factory=list)
+    deadline: Deadline | None = None
+
+    @property
+    def series_id(self) -> str | None:
+        """Owning Recurrence Series id when this Task is a recurring execution."""
+        return self.recurrence.id if self.recurrence is not None else None
 
     @property
     def has_schedule(self) -> bool:
         return self.scheduled_start is not None and self.scheduled_end is not None
+
+    @property
+    def has_deadline(self) -> bool: return self.deadline is not None
+
+    @property
+    def deadline_date(self) -> date | None:
+        return self.deadline.on_date if self.deadline is not None else None
+
+    @property
+    def deadline_time(self) -> time | None:
+        return self.deadline.at_time if self.deadline is not None else None
+
+    @property
+    def deadline_applies(self) -> bool:
+        """Deadlines apply to ordinary Tasks and to recurring executions."""
+        return True
 
     @property
     def has_custom_availability(self) -> bool:
@@ -179,6 +259,18 @@ class Project:
     previous_state: ProjectState | None = None
     resolution_conditions_unknown: bool = True
     created_at: datetime | None = None
+    deadline: Deadline | None = None
+
+    @property
+    def has_deadline(self) -> bool: return self.deadline is not None
+
+    @property
+    def deadline_date(self) -> date | None:
+        return self.deadline.on_date if self.deadline is not None else None
+
+    @property
+    def deadline_time(self) -> time | None:
+        return self.deadline.at_time if self.deadline is not None else None
 
 @dataclass(slots=True)
 class Condition:
@@ -283,34 +375,20 @@ class WorkspaceSnapshot:
             if task_id not in self.tasks: continue
             for condition_id in condition_ids:
                 if condition_id in self.conditions:
-                    result.append(
-                        Edge(
-                            NodeRef(NodeKind.CONDITION, condition_id),
-                            NodeRef(NodeKind.TASK, task_id),
-                            EdgeKind.PRECONDITION,
-                        )
-                    )
+                    result.append(Edge(NodeRef(NodeKind.CONDITION, condition_id), NodeRef(NodeKind.TASK, task_id), EdgeKind.PRECONDITION))
         for project_id, condition_ids in self.project_preconditions.items():
             if project_id not in self.projects: continue
             for condition_id in condition_ids:
                 if condition_id in self.conditions:
-                    result.append(
-                        Edge(
-                            NodeRef(NodeKind.CONDITION, condition_id),
-                            NodeRef(NodeKind.PROJECT, project_id),
-                            EdgeKind.PRECONDITION,
-                        )
-                    )
+                    result.append(Edge(NodeRef(NodeKind.CONDITION, condition_id), NodeRef(NodeKind.PROJECT, project_id), EdgeKind.PRECONDITION))
         for task_id, sources in self.task_prerequisites.items():
             if task_id not in self.tasks: continue
             for source in sources:
-                if self.exists(source):
-                    result.append(Edge(source, NodeRef(NodeKind.TASK, task_id), EdgeKind.PREREQUISITE))
+                if self.exists(source): result.append(Edge(source, NodeRef(NodeKind.TASK, task_id), EdgeKind.PREREQUISITE))
         for project_id, sources in self.project_prerequisites.items():
             if project_id not in self.projects: continue
             for source in sources:
-                if self.exists(source):
-                    result.append(Edge(source, NodeRef(NodeKind.PROJECT, project_id), EdgeKind.PREREQUISITE))
+                if self.exists(source): result.append(Edge(source, NodeRef(NodeKind.PROJECT, project_id), EdgeKind.PREREQUISITE))
         return result
 
     def count_edges(self) -> int: return len(self.edges())
@@ -346,9 +424,7 @@ class EntityStatus:
 
     @property
     def satisfied(self) -> int:
-        return sum(1 for value in self.precondition_values.values() if value is True) + sum(
-            1 for value in self.prerequisite_values.values() if value is True
-        )
+        return sum(1 for value in self.precondition_values.values() if value is True) + sum(1 for value in self.prerequisite_values.values() if value is True)
 
     @property
     def ratio(self) -> float: return self.satisfied / self.total if self.total else 0.0
@@ -430,7 +506,7 @@ class CustomQuery:
 
 @dataclass(slots=True)
 class CalendarItem:
-    kind: str  # "task" | "external"
+    kind: str  # "task" | "deadline" | "external"
     id: str
     title: str
     start: datetime
@@ -439,6 +515,12 @@ class CalendarItem:
     state: str = ""
     read_only: bool = False
     detail: str = ""
+    # Local Tasks, Project Deadlines, and Task Deadlines are openable; external
+    # Google events are read-only. ``target`` carries the exact entity kind so a
+    # Project Deadline follows the existing Project navigation path.
+    target: NodeRef | None = None
+    # False for a date-only Deadline, so the Calendar never invents a time.
+    has_time: bool = True
 
 @dataclass(slots=True)
 class SyncState:
@@ -457,7 +539,8 @@ class SyncState:
         if self.connected: return "Sync Unavailable — no local snapshot yet"
         return "Google Calendar is not connected"
 
-# Tables that the read-only RAG assistant may see.
+# Tables that the read-only RAG assistant may see. The Recurrence Series and its
+# template tables stay internal; execution Tasks are visible through public.tasks.
 PUBLIC_TABLES = (
     "tasks",
     "projects",
@@ -466,7 +549,6 @@ PUBLIC_TABLES = (
     "project_preconditions",
     "task_prerequisites",
     "project_prerequisites",
-    "task_recurrence_rules",
     "task_availability_windows",
     "notes",
     "task_notes",

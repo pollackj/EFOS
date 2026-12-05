@@ -710,7 +710,7 @@ QLabel[tone="ready"], QLabel[tone="resolved"], QLabel[tone="true"] {{ color: {t[
 QLabel[tone="shelved"], QLabel[tone="unknown"] {{ color: {t['muted']}; background: {rgba('muted', 0.09)}; border: 1px solid {rgba('muted', 0.18)}; }}
 QLabel[tone="completed"] {{ color: {t['blue']}; background: {rgba('blue', 0.11)}; border: 1px solid {rgba('blue', 0.24)}; }}
 QLabel[tone="blocked"], QLabel[tone="deferred"], QLabel[tone="stalled"] {{ color: {t['amber']}; background: {rgba('amber', 0.10)}; border: 1px solid {rgba('amber', 0.24)}; }}
-QLabel[tone="false"], QLabel[tone="error"] {{ color: {t['red']}; background: {rgba('red', 0.10)}; border: 1px solid {rgba('red', 0.24)}; }}
+QLabel[tone="false"], QLabel[tone="error"], QLabel[tone="red"] {{ color: {t['red']}; background: {rgba('red', 0.10)}; border: 1px solid {rgba('red', 0.24)}; }}
 QLabel[tone="active"] {{ color: {t['accent']}; background: {rgba('accent', 0.10)}; border: 1px solid {rgba('accent', 0.22)}; }}
 QLabel[tone="accent"] {{ color: {t['accent']}; background: {rgba('accent', 0.10)}; border: 1px solid {rgba('accent', 0.22)}; }}
 QLabel[tone="warn"] {{ color: {t['amber']}; background: {rgba('amber', 0.10)}; border: 1px solid {rgba('amber', 0.24)}; }}

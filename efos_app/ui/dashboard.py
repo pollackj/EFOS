@@ -1,8 +1,6 @@
 """Overview and the primary Dashboard workspace with Manage and Flow tabs."""
 from __future__ import annotations
-
 from datetime import datetime, timedelta
-
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
@@ -16,14 +14,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..formatting import schedule_span, truncate
-from ..logic import availability_summary
+from ..formatting import deadline_span, schedule_span, truncate
+from ..logic import active_deadlines, availability_summary, project_in_dashboard, ref_in_dashboard, task_in_dashboard
 from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .flow_page import FlowWorkspace
 from .graph import LayoutStore
 from .icons import icon
-from .inspector import InspectorPanel, TemporalDrawer
+from .inspector import FlowGuideDrawer, InspectorPanel, TemporalDrawer
 from .theme import c, display_font, fs, rgba
 from .widgets import (
     Badge,
@@ -34,9 +32,11 @@ from .widgets import (
     IconButton,
     InspectorSplitter,
     MetricCard,
+    NewEntityButton,
     PANE_GUTTER,
     SectionHeader,
     SegmentedControl,
+    LabeledPillToggle,
     page_margins,
     toolbar_row,
 )
@@ -125,6 +125,9 @@ class OverviewPage(QWidget):
             (task for task in active if task.has_schedule),
             key=lambda task: task.scheduled_start or datetime.max,
         )
+        # Applicable Deadlines: Active Tasks and Active (including Stalled)
+        # Projects only. Closed entities keep their metadata but are excluded.
+        deadlines = active_deadlines(snapshot)
         completed_tasks = sum(1 for task in snapshot.tasks.values() if task.current_state is TaskState.COMPLETED)
         resolved_projects = sum(1 for project in projects if project.current_state is ProjectState.RESOLVED)
         self.content.addWidget(
@@ -135,7 +138,7 @@ class OverviewPage(QWidget):
                 resolved=resolved_projects,
             )
         )
-        self.content.addLayout(self._metrics(view, ready, open_projects, stalled, scheduled))
+        self.content.addLayout(self._metrics(view, ready, open_projects, stalled, deadlines))
         if not snapshot.tasks and not snapshot.projects and not snapshot.conditions:
             self.content.addWidget(self._empty())
             self.content.addStretch(1)
@@ -210,12 +213,12 @@ class OverviewPage(QWidget):
         open_dashboard = QPushButton("Open dashboard")
         open_dashboard.setProperty("variant", "primary")
         open_dashboard.clicked.connect(self.open_dashboard)
-        new_task = QPushButton("New task")
-        new_task.clicked.connect(lambda: self.create_requested.emit(NodeKind.TASK))
+        new_btn = NewEntityButton()
+        new_btn.create_requested.connect(self.create_requested)
         ask = QPushButton("Ask assistant")
         ask.clicked.connect(self.open_chat)
         actions.addWidget(open_dashboard)
-        actions.addWidget(new_task)
+        actions.addWidget(new_btn)
         actions.addWidget(ask)
         actions.addStretch(1)
         left.addLayout(actions)
@@ -223,7 +226,7 @@ class OverviewPage(QWidget):
         layout.addWidget(StatusRing(ready, max(active, 1)), 0, Qt.AlignmentFlag.AlignVCenter)
         return hero
 
-    def _metrics(self, view, ready, projects, stalled, scheduled) -> QHBoxLayout:  # type: ignore[no-untyped-def]
+    def _metrics(self, view, ready, projects, stalled, deadlines) -> QHBoxLayout:  # type: ignore[no-untyped-def]
         layout = QHBoxLayout()
         layout.setSpacing(14)
         blocked_tasks = sum(
@@ -240,7 +243,9 @@ class OverviewPage(QWidget):
         cards = [
             ("Ready tasks", str(len(ready)), "", "task", "task"),
             ("Active projects", str(len(projects)), "", "project", "project"),
-            ("Scheduled blocks", str(len(scheduled)), "", "calendar", "accent"),
+            # Replaces the former Scheduled Blocks tile: Deadlines are the
+            # informational target dates for Active Tasks and Projects.
+            ("Deadlines", str(len(deadlines)), "", "calendar", "red"),
             ("Blocked items", str(blocked_tasks + blocked_projects), "", "lock", "amber"),
         ]
         for label, value, hint, icon_name, tone in cards: layout.addWidget(MetricCard(label, value, hint, icon_name, tone), 1)
@@ -554,7 +559,13 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.service = service
         self.view: WorkspaceView | None = None
-        self.selected_ref: NodeRef | None = None
+        # Selection architecture: Manage and Flow share one selection in Linked
+        # mode (the default) and keep independent selections in Unlinked mode.
+        # Registry selection is always independent.
+        self.manage_ref: NodeRef | None = None
+        self.flow_ref: NodeRef | None = None
+        self.linked_selection = True
+        self._syncing_selection = False
         self._group_widgets: dict[str, QWidget] = {}
         self._create_buttons: list[QPushButton] = []
 
@@ -565,6 +576,7 @@ class DashboardPage(QWidget):
         self.flow.create_requested.connect(self.create_requested)
         self.flow.mutated.connect(self._flow_mutated)
         self.flow.toast_requested.connect(self.toast_requested)
+        self.flow.selection_changed.connect(self._on_flow_selection)
 
         root = QVBoxLayout(self)
         page_margins(root)
@@ -585,7 +597,6 @@ class DashboardPage(QWidget):
         self.tabs.setFixedWidth(168)
         self.tabs.changed.connect(self._switch_tab)
         left_tb_layout.addWidget(self.tabs)
-
         left_tb_layout.addStretch(1)
         self.canvas_title = ElidedLabel("Active Workspace")
         self.canvas_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -601,7 +612,8 @@ class DashboardPage(QWidget):
         # Right flank of left toolbar: fixed width matching tabs (168 px) so
         # canvas_title stays dead-center over the left frame on both tabs.
         self.left_right_flank = QWidget()
-        self.left_right_flank.setFixedWidth(196)
+        self.left_right_flank.setFixedWidth(204)
+
         flank_layout = QHBoxLayout(self.left_right_flank)
         flank_layout.setContentsMargins(0, 0, 0, 0)
         flank_layout.setSpacing(0)
@@ -609,7 +621,6 @@ class DashboardPage(QWidget):
         self.flow_tools = self._flow_tools()
         flank_layout.addWidget(self.flow_tools)
         left_tb_layout.addWidget(self.left_right_flank)
-
         self.toolbar_layout.addWidget(self.left_toolbar, 1)
 
         # Center gutter matching the splitter handle width
@@ -621,22 +632,23 @@ class DashboardPage(QWidget):
         self.right_toolbar = QWidget()
         right_tb_layout = QHBoxLayout(self.right_toolbar)
         right_tb_layout.setContentsMargins(0, 0, 0, 0)
-        right_tb_layout.setSpacing(6)
-        for kind, label, icon_name in (
-            (NodeKind.TASK, "New task", "task"),
-            (NodeKind.PROJECT, "New project", "project"),
-            (NodeKind.CONDITION, "New condition", "condition"),
-        ):
-            button = QPushButton(label)
-            button.setIcon(icon(icon_name, c("muted"), 14))
-            button.setToolTip(label)
-            button.clicked.connect(lambda _=False, k=kind: self.create_requested.emit(k))
-            self._create_buttons.append(button)
-            right_tb_layout.addWidget(button, 1)
+        right_tb_layout.setSpacing(8)
+
+        self.new_button = NewEntityButton()
+        self.new_button.create_requested.connect(self.create_requested)
+        right_tb_layout.addWidget(self.new_button)
+        right_tb_layout.addStretch(1)
+
+        self.link_toggle = LabeledPillToggle("Link", "Unlink", checked=self.linked_selection)
+        self.link_toggle.setToolTip(
+            "Link: Manage and Flow share one Inspector selection\n"
+            "Unlink: Manage and Flow keep independent selections"
+        )
+        self.link_toggle.toggled.connect(self.set_linked_selection)
+        right_tb_layout.addWidget(self.link_toggle)
+
         self.toolbar_layout.addWidget(self.right_toolbar)
-
         root.addWidget(self.toolbar)
-
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
         self.manage = self._build_manage()
@@ -644,6 +656,8 @@ class DashboardPage(QWidget):
         self.stack.addWidget(self.flow)
         self._wire_toolbar_splitters()
         self._sync_toolbar()
+        self.flow_guide = FlowGuideDrawer(self)
+        self.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
 
     # ---------------------------------------------------------------- toolbar
     def _flow_tools(self) -> QWidget:
@@ -661,6 +675,9 @@ class DashboardPage(QWidget):
         self.zoom_out_button.clicked.connect(lambda: self.flow.viewport.zoom_out())
         self.zoom_in_button = IconButton("zoom_in", "Zoom in", size=22)
         self.zoom_in_button.clicked.connect(lambda: self.flow.viewport.zoom_in())
+        self.help_button = IconButton("help", "Dependency model & canvas gestures", size=22)
+        self.help_button.setCheckable(True)
+        self.help_button.clicked.connect(self._toggle_flow_guide)
 
         for button in (
             self.align_button,
@@ -668,6 +685,7 @@ class DashboardPage(QWidget):
             self.fit_button,
             self.zoom_out_button,
             self.zoom_in_button,
+            self.help_button,
         ):
             layout.addWidget(button)
         return holder
@@ -720,6 +738,9 @@ class DashboardPage(QWidget):
         self.canvas_title.setText("Dependency Canvas" if is_flow else "Active Workspace")
         self.flow_tools.setVisible(is_flow)
         self._sync_toolbar_geometry()
+        if not is_flow and hasattr(self, "flow_guide") and self.flow_guide.isVisible():
+            self.flow_guide.hide()
+            self.help_button.setChecked(False)
 
     def sync_toolbar(self) -> None:
         """Re-sync the shared toolbar after a rebuild or Inspector resize."""
@@ -730,6 +751,8 @@ class DashboardPage(QWidget):
         for splitter in (getattr(self, "splitter", None), self.flow.splitter):
             if splitter is None: continue
             splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
+        self.flow_guide = FlowGuideDrawer(self)
+        self.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
 
     # ------------------------------------------------------------ flow state
     def capture_flow_state(self) -> dict | None:
@@ -753,6 +776,23 @@ class DashboardPage(QWidget):
         self.manage_drawer.move(x, y)
         if self.manage_drawer.isVisible(): self.manage_drawer.raise_()
 
+    def _toggle_flow_guide(self, checked: bool) -> None:
+        if checked:
+            self.flow_guide.adjustSize()
+            self._position_flow_guide()
+            self.flow_guide.show()
+            self.flow_guide.raise_()
+        else: self.flow_guide.hide()
+
+    def _position_flow_guide(self) -> None:
+        if not hasattr(self, "flow_guide") or not hasattr(self, "help_button"): return
+        self.flow_guide.adjustSize()
+        btn_bottom_right = self.help_button.mapTo(self, self.help_button.rect().bottomRight())
+        x = max(8, btn_bottom_right.x() - self.flow_guide.width())
+        y = btn_bottom_right.y() + 8
+        self.flow_guide.move(x, y)
+        if self.flow_guide.isVisible(): self.flow_guide.raise_()
+
     # ----------------------------------------------------------------- events
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -768,6 +808,7 @@ class DashboardPage(QWidget):
         super().resizeEvent(event)
         self._sync_toolbar_geometry()
         self._position_manage_drawer()
+        self._position_flow_guide()
 
     # ---------------------------------------------------------------- manage
     def _build_manage(self) -> QWidget:
@@ -810,27 +851,114 @@ class DashboardPage(QWidget):
         self.view = view
         self._populate_manage()
         self.flow.refresh(view)
-        if self.selected_ref is not None:
-            hidden = (
-                self.selected_ref.kind is NodeKind.TASK
-                and self.selected_ref.id in view.snapshot.tasks
-                and view.snapshot.tasks[self.selected_ref.id].current_state.is_terminal
-            )
-            if view.snapshot.exists(self.selected_ref) and not hidden: self.manage_inspector.set_view(view)
-            else:
-                self.selected_ref = None
-                self.manage_inspector.set_ref(None, view)
-        else: self.manage_inspector.set_ref(None, view)
+        self._reconcile_selections(view)
+
+    # ------------------------------------------------------------- selection
+    @property
+    def selected_ref(self) -> NodeRef | None:
+        """The Manage selection, kept as the Dashboard's canonical selection."""
+        return self.manage_ref
+
+    def _sync_link_toggle(self) -> None:
+        self.link_toggle.setChecked(self.linked_selection, emit=False)
+
+    def set_linked_selection(self, linked: bool, *, adopt: bool = True) -> None:
+        """Switch between Linked and Unlinked selection without persisting it."""
+        self.linked_selection = bool(linked)
+        self._sync_link_toggle()
+        if self.linked_selection and adopt:
+            source = self.manage_ref if self.stack.currentIndex() == 0 else self.flow_ref
+            if source is None: source = self.manage_ref or self.flow_ref
+            if source is not None: self._apply_selection(source, manage=True, flow=True)
+
+    def _toggle_link(self) -> None: self.set_linked_selection(not self.linked_selection)
+
+    def _apply_selection(self, ref: NodeRef, *, manage: bool, flow: bool) -> None:
+        if self.view is None: return
+        self._syncing_selection = True
+        try:
+            if manage:
+                self.manage_ref = ref
+                self._populate_manage()
+                self.manage_inspector.set_ref(ref, self.view)
+            if flow:
+                self.flow_ref = ref
+                self.flow.apply_selection(ref)
+        finally:
+            self._syncing_selection = False
+
+    def _clear_selection(self) -> None:
+        self._syncing_selection = True
+        try:
+            self.manage_ref = None
+            self.flow_ref = None
+            self.manage_inspector.set_ref(None, self.view)
+            self.flow.apply_selection(None)
+        finally:
+            self._syncing_selection = False
+
+    def _on_flow_selection(self, ref) -> None:  # type: ignore[no-untyped-def]
+        """Mirror a Flow canvas selection into Manage when Linked."""
+        if self._syncing_selection or self.view is None: return
+        if not isinstance(ref, NodeRef): return
+        if not self.view.snapshot.exists(ref): return
+        self.flow_ref = ref
+        if self.linked_selection:
+            self.manage_ref = ref
+            self._populate_manage()
+            self.manage_inspector.set_ref(ref, self.view)
+
+    def _reconcile_selections(self, view: WorkspaceView) -> None:
+        """Drop selections whose entity left a workspace's eligible scope.
+
+        Linked mode is one shared selection, so a lifecycle transition that
+        removes the entity from the Dashboard clears both Inspectors. In Unlinked
+        mode each workspace is invalidated on its own.
+        """
+        snapshot = view.snapshot
+        in_dashboard = lambda ref: ref_in_dashboard(snapshot, ref)  # noqa: E731
+        if self.linked_selection:
+            ref = self.manage_ref or self.flow_ref
+            if ref is None:
+                if self.manage_inspector.ref is not None: self.manage_inspector.set_ref(None, view)
+                if self.flow.inspector.ref is not None: self.flow.inspector.set_ref(None, view)
+                return
+            if not in_dashboard(ref):
+                self._clear_selection()
+                return
+            self.manage_ref = ref
+            self.flow_ref = ref
+            self.manage_inspector.set_ref(ref, view)
+            self.flow.apply_selection(ref)
+            return
+        # Unlinked: each surface keeps its own selection independently.
+        if self.manage_ref is None:
+            self.manage_inspector.set_ref(None, view)
+        elif not in_dashboard(self.manage_ref):
+            self.manage_ref = None
+            self.manage_inspector.set_ref(None, view)
+        else:
+            self.manage_inspector.set_ref(self.manage_ref, view)
+        if self.flow_ref is None:
+            self.flow.inspector.set_ref(None, view)
+        elif not in_dashboard(self.flow_ref):
+            self.flow_ref = None
+            self.flow.apply_selection(None)
+        else:
+            self.flow.apply_selection(self.flow_ref)
 
     def _populate_manage(self) -> None:
         if self.view is None: return
         _clear_layout(self.manage_content)
         snapshot = self.view.snapshot
         active_tasks = sorted(
-            (task for task in snapshot.tasks.values() if task.current_state.is_active),
+            (task for task in snapshot.tasks.values() if task_in_dashboard(task)),
             key=lambda task: (task.name.casefold()),
         )
-        projects = sorted(snapshot.projects.values(), key=lambda item: item.name.casefold())
+        projects = sorted(
+            (project for project in snapshot.projects.values() if project_in_dashboard(project)),
+            key=lambda item: item.name.casefold(),
+        )
         conditions = sorted(snapshot.conditions.values(), key=lambda item: item.display_name.casefold())
         self._group_widgets = {
             "Tasks": self._group(
@@ -850,7 +978,7 @@ class DashboardPage(QWidget):
             ),
             "Projects": self._group(
                 "Projects",
-                f"{len(projects)} projects · stalled and shelved require explicit action",
+                f"{len(projects)} active or stalled · resolved and shelved records live in the Registry",
                 [
                     self._record_row(
                         NodeRef(NodeKind.PROJECT, project.id),
@@ -863,7 +991,7 @@ class DashboardPage(QWidget):
                     )
                     for project in projects
                 ],
-                empty="No projects.",
+                empty="No active projects.",
             ),
             "Conditions": self._group(
                 "Conditions",
@@ -890,6 +1018,7 @@ class DashboardPage(QWidget):
     def _task_meta(task) -> str:  # type: ignore[no-untyped-def]
         parts = [schedule_span(task)]
         if task.has_custom_availability: parts.append(availability_summary(task.availability))
+        if task.deadline is not None: parts.append(f"Deadline · {deadline_span(task.deadline)}")
         return " · ".join(parts)
 
     def _group(self, title: str, subtitle: str, rows: list[QWidget], *, empty: str) -> QWidget:
@@ -977,14 +1106,21 @@ class DashboardPage(QWidget):
         if not self.view.snapshot.exists(ref):
             self.toast_requested.emit("That record no longer exists.", "error")
             return
-        self.selected_ref = ref
+        self.manage_ref = ref
         self.show_manage()
-        self._populate_manage()
-        self.manage_inspector.set_ref(ref, self.view)
+        if self.linked_selection:
+            self._apply_selection(ref, manage=True, flow=True)
+        else:
+            self._apply_selection(ref, manage=True, flow=False)
 
     def select_flow(self, ref: NodeRef) -> bool:
         self.show_flow()
-        return self.flow.select_ref(ref)
+        if self.view is None or not self.view.snapshot.exists(ref): return False
+        if not self.flow.apply_selection(ref): return False
+        self.flow_ref = ref
+        if self.linked_selection:
+            self._apply_selection(ref, manage=True, flow=False)
+        return True
 
     def _flow_mutated(self, message: str) -> None: self.mutated.emit(message)
 

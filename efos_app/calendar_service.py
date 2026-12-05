@@ -66,27 +66,31 @@ def guarded_standard_streams():
 
 def open_authorization_url(url: str) -> bool:
     """Open ``url`` in the user's default browser, with Windows fallbacks."""
-    opened = False
-    try: opened = bool(webbrowser.open(url, new=1, autoraise=True))
-    except Exception:  # pragma: no cover - platform/browser specific
-        log.debug("webbrowser.open failed", exc_info=True)
-    if not opened:
-        try: opened = bool(webbrowser.open_new_tab(url))
-        except Exception:  # pragma: no cover - platform/browser specific
-            log.debug("webbrowser.open_new_tab failed", exc_info=True)
-    if not opened and sys.platform == "win32":
+    if sys.platform == "win32":
+        # On Windows, webbrowser.open() can return True even when the shell
+        # fails to launch a browser, or fail inside a background QThread.
         try:
             os.startfile(url)  # type: ignore[attr-defined]  # noqa: S606
-            opened = True
-        except OSError:
-            try:
-                subprocess.Popen(  # noqa: S603,S607
-                    ["cmd", "/c", "start", "", url],
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                opened = True
-            except OSError: log.warning("No browser could be launched for the Google OAuth URL.")
-    return opened
+            return True
+        except OSError: log.debug("os.startfile failed for OAuth URL", exc_info=True)
+        try:
+            # Quote the URL explicitly so cmd.exe does not split on '&' in query params.
+            subprocess.Popen(  # noqa: S603,S607
+                f'cmd /c start "" "{url}"',
+                shell=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return True
+        except OSError: log.debug("cmd start fallback failed for OAuth URL", exc_info=True)
+
+    for launcher in (lambda u: webbrowser.open(u, new=1, autoraise=True), webbrowser.open_new_tab):
+        try:
+            if launcher(url): return True
+        except Exception:  # pragma: no cover - platform/browser specific
+            log.debug("webbrowser launcher failed", exc_info=True)
+
+    log.warning("No browser could be launched for the Google OAuth URL.")
+    return False
 
 class _OAuthCallbackHandler(BaseHTTPRequestHandler):
     server: "_CallbackServer"
@@ -197,19 +201,29 @@ class GoogleOAuthClient:
         )
         return AUTH_ENDPOINT + query, state, verifier, redirect
 
-    def authorize_interactive(self) -> dict[str, Any]:
+    def authorize_interactive(self, on_auth_url: Any = None) -> dict[str, Any]:
         if not self.configured:
             raise ExternalServiceError(
                 "Google OAuth client credentials are not configured. Set "
                 "EFOS_GOOGLE_CLIENT_ID and EFOS_GOOGLE_CLIENT_SECRET."
             )
-        # Mirrors InstalledAppFlow.run_local_server(open_browser=True,
-        # timeout=...): the loopback server never writes to a missing console,
-        # the authorization URL is opened explicitly with fallbacks, and the
-        # hand-off has a hard deadline instead of blocking the worker forever.
-        with guarded_standard_streams(): return self._run_local_server_flow()
+        with guarded_standard_streams(): return self._run_local_server_flow(on_auth_url=on_auth_url)
 
-    def _run_local_server_flow(self) -> dict[str, Any]:
+    def _run_local_server_flow(self, on_auth_url: Any = None) -> dict[str, Any]:
+        # ... keep the server port loop unchanged ...
+        url, state, verifier, redirect = self._authorization(port)
+        timeout = oauth_timeout()
+        log.info("Google OAuth authorization URL: %s", url)
+        if callable(on_auth_url):
+            on_auth_url(url)
+        elif not open_authorization_url(url):
+            log.warning(
+                "The default browser did not accept the Google OAuth URL; the "
+                "user can open it manually: %s",
+                url,
+            )
+   
+    def _run_local_server_flow(self, on_auth_url: Any = None) -> dict[str, Any]:
         server: _CallbackServer | None = None
         last_error: Exception | None = None
         port = LOOPBACK_PORTS[0]
@@ -229,7 +243,8 @@ class GoogleOAuthClient:
         url, state, verifier, redirect = self._authorization(port)
         timeout = oauth_timeout()
         log.info("Google OAuth authorization URL: %s", url)
-        if not open_authorization_url(url):
+        if callable(on_auth_url): on_auth_url(url)
+        elif not open_authorization_url(url):
             log.warning(
                 "The default browser did not accept the Google OAuth URL; the "
                 "user can open it manually: %s",
@@ -315,30 +330,19 @@ class CalendarService:
         return state
 
     # ---------------------------------------------------------------- OAuth
-    def connect(self) -> SyncState:
-        tokens = self.oauth.authorize_interactive()
+    def connect(self, on_auth_url: Any = None) -> SyncState:
+        tokens = self.oauth.authorize_interactive(on_auth_url=on_auth_url)
         calendar_id = self.config.google_calendar_id
         if not calendar_id: raise ExternalServiceError("EFOS_GOOGLE_CALENDAR_ID is required to synchronize a calendar.")
         email = calendar_id
         try:
             access = str(tokens.get("access_token"))
-            response = requests.get(
-                f"{self.API_ROOT}/calendars/{quote(calendar_id, safe='')}",
-                headers={"Authorization": f"Bearer {access}"},
-                timeout=20,
-            )
+            response = requests.get(f"{self.API_ROOT}/calendars/{quote(calendar_id, safe='')}", headers={"Authorization": f"Bearer {access}"}, timeout=20)
             if response.status_code == 200:
                 payload = response.json()
                 email = payload.get("id") or calendar_id
         except requests.RequestException: pass
-        self.repo.save_calendar_account(
-            self.account_id,
-            email,
-            calendar_id,
-            sync_token=None,
-            status="connected",
-            last_sync_at=None,
-        )
+        self.repo.save_calendar_account(self.account_id, email, calendar_id, sync_token=None, clear_sync_token=True, status="connected", last_sync_at=None)
         try: self.sync(force_full=True)
         except Exception: pass
         return self.sync_state()
@@ -358,10 +362,21 @@ class CalendarService:
     # ---------------------------------------------------------------- sync
     def sync(self, *, force_full: bool = False) -> SyncState:
         if not self.config.google_calendar_id: return SyncState(status="disconnected", message="NO_CALENDAR_ID", connected=False)
-        try: token = self.oauth.access_token()
-        except AuthenticationRequiredError as exc: return SyncState(status="disconnected", message=str(exc), connected=False)
 
         account = self.repo.calendar_account()
+        try: token = self.oauth.access_token()
+        except AuthenticationRequiredError as exc:
+            self.repo.save_calendar_account(
+                self.account_id,
+                (account or {}).get("email") or self.config.google_calendar_id,
+                self.config.google_calendar_id,
+                status="stale",
+                error=str(exc)[:400],
+            )
+            state = self.repo.calendar_sync_state()
+            state.connected = False
+            return state
+
         sync_token = None if force_full else (account or {}).get("sync_token")
         try:
             if sync_token:
@@ -387,6 +402,7 @@ class CalendarService:
             state = self.repo.calendar_sync_state()
             state.connected = False
             return state
+        
         except ExternalServiceError as exc:
             # Failsafe: retain the last successful snapshot and mark it stale.
             self.repo.save_calendar_account(
@@ -444,14 +460,8 @@ class CalendarService:
             query = dict(params)
             if page_token: query["pageToken"] = page_token
             try:
-                response = requests.get(
-                    f"{self.API_ROOT}/calendars/{calendar_id}/events",
-                    headers={"Authorization": f"Bearer {token}"},
-                    params=query,
-                    timeout=30,
-                )
-            except requests.RequestException as exc:
-                raise ExternalServiceError(f"Google Calendar is unreachable ({type(exc).__name__}).") from exc
+                response = requests.get(f"{self.API_ROOT}/calendars/{calendar_id}/events", headers={"Authorization": f"Bearer {token}"}, params=query, timeout=30)
+            except requests.RequestException as exc: raise ExternalServiceError(f"Google Calendar is unreachable ({type(exc).__name__}).") from exc
             if response.status_code == 410: raise _SyncTokenExpired()
             if response.status_code in (401, 403):
                 raise AuthenticationRequiredError(

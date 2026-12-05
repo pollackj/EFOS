@@ -67,9 +67,9 @@ class CalendarSyncWorker(QThread):
             self.state_ready.emit(state)
         except Exception as exc: self.failed.emit(_failure_text(exc, "syncing Google Calendar"))
 
-
 class CalendarConnectWorker(QThread):
     state_ready = pyqtSignal(object)
+    auth_url_ready = pyqtSignal(str)
     failed = pyqtSignal(str)
 
     def __init__(self, service: EFOSService, parent=None):
@@ -77,10 +77,6 @@ class CalendarConnectWorker(QThread):
         self.service = service
 
     def run(self) -> None:
-        # Every failure path — missing configuration, browser launch failure,
-        # timeout, denied consent, token exchange error — must surface as a
-        # ``failed`` signal so the Calendar button can reset from
-        # "Waiting for Google…" instead of hanging indefinitely.
         try:
             if not self.service.config.google_enabled:
                 self.failed.emit(
@@ -88,7 +84,7 @@ class CalendarConnectWorker(QThread):
                     "EFOS_GOOGLE_CALENDAR_ID first."
                 )
                 return
-            state = self.service.connect_calendar()
+            state = self.service.connect_calendar(on_auth_url=self.auth_url_ready.emit)
             self.state_ready.emit(state)
         except Exception as exc: self.failed.emit(_failure_text(exc, "authorizing Google Calendar"))
 

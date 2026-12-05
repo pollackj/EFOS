@@ -1,7 +1,7 @@
 """Modal dialogs: creation, recurrence, collisions, setup, and schema errors."""
 from __future__ import annotations
 import secrets
-from datetime import datetime
+from datetime import date, datetime, time
 from PyQt6.QtCore import QDate, QTime, Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
@@ -29,7 +29,14 @@ from ..db import provision_database, test_connection
 from ..errors import EFOSError
 from ..formatting import fmt_datetime
 from ..logic import availability_summary, normalize_availability_windows
-from ..models import (AvailabilityWindow, CalendarItem, NodeKind, RecurrenceFrequency, RecurrenceRule)
+from ..models import (
+    AvailabilityWindow,
+    CalendarItem,
+    Deadline,
+    NodeKind,
+    RecurrenceFrequency,
+    RecurrenceSeries,
+)
 from .theme import c, enable_native_title_bar, fs, rgba
 from .widgets import Badge, Card, Divider, GreenCheckBox, IconButton
 
@@ -245,11 +252,11 @@ class ProjectResolutionDialog(BaseDialog):
         self.reject()
 
 class RecurrenceDialog(BaseDialog):
-    """Google Calendar-style recurrence editor mapped to task_recurrence_rules."""
+    """Recurrence editor for the Series that governs a recurring Task."""
 
     def __init__(
         self,
-        rule: RecurrenceRule | None = None,
+        rule: RecurrenceSeries | None = None,
         parent: QWidget | None = None,
         *,
         window_start: datetime | None = None,
@@ -683,6 +690,119 @@ class AvailabilityDialog(BaseDialog):
         self.accept()
 
     def values(self) -> list[AvailabilityWindow]: return list(self._values)
+
+class DeadlineDialog(BaseDialog):
+    """Optional Deadline editor: a required date and an optional time.
+
+    The time is opt-in. A date-only Deadline stays date-only; the editor never
+    fills in midnight on the user's behalf. A Deadline is informational metadata
+    and is independent of Availability, Schedule, recurrence, and lifecycle.
+    """
+
+    def __init__(
+        self,
+        deadline: Deadline | None = None,
+        parent: QWidget | None = None,
+        *,
+        entity_noun: str = "Task",
+    ):
+        super().__init__(
+            parent,
+            "Deadline",
+            f"Declare the target date for this {entity_noun.lower()}. Deadlines are "
+            "informational: missing one never blocks, defers, shelves, or resolves "
+            "anything. A date is required; a time is optional.",
+            520,
+        )
+        self._deadline = deadline
+        self.removed = False
+        date_label = QLabel("DATE")
+        date_label.setProperty("role", "sectionTitle")
+        self.root.addWidget(date_label)
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("MMM d, yyyy")
+        self.date_edit.setMinimumHeight(36)
+        if deadline is not None:
+            self.date_edit.setDate(
+                QDate(deadline.on_date.year, deadline.on_date.month, deadline.on_date.day)
+            )
+        else:
+            self.date_edit.setDate(QDate.currentDate())
+        self.root.addWidget(self.date_edit)
+
+        self.time_check = GreenCheckBox("Also specify a time")
+        self.time_check.setChecked(bool(deadline is not None and deadline.at_time is not None))
+        self.time_check.toggled.connect(self._sync_time)
+        self.root.addWidget(self.time_check)
+
+        self.time_edit = QTimeEdit()
+        self.time_edit.setDisplayFormat("HH:mm")
+        self.time_edit.setMinimumHeight(34)
+        if deadline is not None and deadline.at_time is not None:
+            self.time_edit.setTime(
+                QTime(deadline.at_time.hour, deadline.at_time.minute)
+            )
+        else:
+            self.time_edit.setTime(QTime(9, 0))
+        self.root.addWidget(self._labeled("TIME (OPTIONAL)", self.time_edit))
+
+        note = QLabel(
+            "Deadlines appear as all-day red markers at the top of their Calendar "
+            "date. Without a time the marker shows only the date; with a time the "
+            "marker shows it too."
+        )
+        note.setProperty("role", "faint")
+        note.setWordWrap(True)
+        self.root.addWidget(note)
+        self._sync_time(self.time_check.isChecked())
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        clear = QPushButton("Clear deadline")
+        clear.setProperty("variant", "danger")
+        clear.clicked.connect(self._clear)
+        if deadline is not None: buttons.addWidget(clear)
+        save = QPushButton("Save deadline")
+        save.setProperty("variant", "primary")
+        save.clicked.connect(self.accept)
+        save.setDefault(True)
+        buttons.addWidget(save)
+        self.root.addLayout(buttons)
+
+    def _labeled(self, text: str, widget: QWidget) -> QWidget:
+        holder = QWidget()
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        label = QLabel(text)
+        label.setProperty("role", "sectionTitle")
+        layout.addWidget(label)
+        layout.addWidget(widget)
+        return holder
+
+    def _sync_time(self, checked: bool) -> None: self.time_edit.setEnabled(bool(checked))
+
+    def _clear(self) -> None:
+        self.removed = True
+        self.accept()
+
+    def values(self) -> dict:
+        day = self.date_edit.date()
+        clock = self.time_edit.time() if self.time_check.isChecked() else None
+        return {
+            "date": date(day.year(), day.month(), day.day()),
+            "time": time(clock.hour(), clock.minute()) if clock is not None else None,
+            "removed": self.removed,
+        }
+
+    def deadline(self) -> Deadline | None:
+        if self.removed: return None
+        values = self.values()
+        return Deadline(values["date"], values["time"])
 
 class ScheduleConflictDialog(BaseDialog):
     def __init__(self, conflicts: list[CalendarItem], parent: QWidget | None = None):

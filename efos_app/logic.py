@@ -18,16 +18,19 @@ from typing import Iterable
 from .errors import ConflictError, NotFoundError, ValidationError
 from .models import (
     AvailabilityWindow,
+    Deadline,
     EdgeKind,
     EntityStatus,
     Evaluation,
     NodeKind,
     NodeRef,
     PriorityItem,
+    Project,
     ProjectState,
     RecurrenceFrequency,
-    RecurrenceRule,
+    RecurrenceSeries,
     Recommendation,
+    Task,
     TaskState,
     WorkspaceSnapshot,
 )
@@ -36,7 +39,10 @@ TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.READY: frozenset({TaskState.BLOCKED, TaskState.COMPLETED, TaskState.DEFERRED}),
     TaskState.BLOCKED: frozenset({TaskState.READY, TaskState.DEFERRED}),
     TaskState.COMPLETED: frozenset({TaskState.READY, TaskState.BLOCKED}),
-    TaskState.DEFERRED: frozenset({TaskState.READY, TaskState.BLOCKED}),
+    # Deferred → Completed is the recorded-outcome correction of a recurring
+    # execution inside its seven-day retention period. The service restricts it
+    # to that case; ordinary deferred Tasks must still be reopened first.
+    TaskState.DEFERRED: frozenset({TaskState.READY, TaskState.BLOCKED, TaskState.COMPLETED}),
 }
 
 PROJECT_TRANSITIONS: dict[ProjectState, frozenset[ProjectState]] = {
@@ -62,6 +68,85 @@ def validate_task_transition(current: TaskState, target: TaskState) -> None:
 def validate_project_transition(current: ProjectState, target: ProjectState) -> None:
     if target not in project_targets(current):
         raise ValidationError(f"The project state machine does not allow {current.label} → {target.label}.")
+
+# ---------------------------------------------------------------------------
+# Workspace membership
+#
+# Membership is determined by entity state, never by record age. The Dashboard
+# (Manage and Flow) owns actionable work, the Registry owns closed records, and
+# Conditions remain visible in both workspaces. STALLED is an open Project state
+# that still needs intervention, so it stays on the Dashboard with ACTIVE.
+# ---------------------------------------------------------------------------
+DASHBOARD_TASK_STATES = frozenset({TaskState.READY, TaskState.BLOCKED})
+REGISTRY_TASK_STATES = frozenset({TaskState.COMPLETED, TaskState.DEFERRED})
+DASHBOARD_PROJECT_STATES = frozenset({ProjectState.ACTIVE, ProjectState.STALLED})
+REGISTRY_PROJECT_STATES = frozenset({ProjectState.RESOLVED, ProjectState.SHELVED})
+
+def task_in_dashboard(task: Task) -> bool: return task.current_state in DASHBOARD_TASK_STATES
+
+def task_in_registry(task: Task) -> bool: return task.current_state in REGISTRY_TASK_STATES
+
+def project_in_dashboard(project: Project) -> bool:
+    return project.current_state in DASHBOARD_PROJECT_STATES
+
+def project_in_registry(project: Project) -> bool:
+    return project.current_state in REGISTRY_PROJECT_STATES
+
+def ref_in_dashboard(snapshot: WorkspaceSnapshot, ref: NodeRef) -> bool:
+    """True when ``ref`` currently belongs in the Dashboard Inspector scope."""
+    if ref.kind is NodeKind.TASK:
+        task = snapshot.tasks.get(ref.id)
+        return bool(task and task_in_dashboard(task))
+    if ref.kind is NodeKind.PROJECT:
+        project = snapshot.projects.get(ref.id)
+        return bool(project and project_in_dashboard(project))
+    return ref.id in snapshot.conditions
+
+def ref_in_registry(snapshot: WorkspaceSnapshot, ref: NodeRef) -> bool:
+    """True when ``ref`` currently belongs in the Registry Inspector scope."""
+    if ref.kind is NodeKind.TASK:
+        task = snapshot.tasks.get(ref.id)
+        return bool(task and task_in_registry(task))
+    if ref.kind is NodeKind.PROJECT:
+        project = snapshot.projects.get(ref.id)
+        return bool(project and project_in_registry(project))
+    return ref.id in snapshot.conditions
+
+def deadline_visible(snapshot: WorkspaceSnapshot, ref: NodeRef) -> bool:
+    """Only Deadlines of Active Dashboard entities appear on the Calendar.
+
+    Lifecycle transitions change calendar visibility only; the stored Deadline
+    metadata itself is never erased. A recurring execution carries the Deadline
+    materialized from its Series template and follows the same Active-entity
+    visibility rule as an ordinary Task.
+    """
+    if not ref_in_dashboard(snapshot, ref): return False
+    if ref.kind is NodeKind.TASK:
+        task = snapshot.tasks.get(ref.id)
+        return bool(task and task.deadline is not None and task.deadline_applies)
+    if ref.kind is NodeKind.PROJECT:
+        project = snapshot.projects.get(ref.id)
+        return bool(project and project.deadline is not None)
+    return False
+
+def active_deadlines(snapshot: WorkspaceSnapshot) -> list[tuple[NodeRef, Deadline]]:
+    """Deadlines belonging to Active Tasks and Active Projects, soonest first."""
+    entries: list[tuple[NodeRef, Deadline]] = []
+    for task in snapshot.tasks.values():
+        if deadline_visible(snapshot, NodeRef(NodeKind.TASK, task.id)) and task.deadline:
+            entries.append((NodeRef(NodeKind.TASK, task.id), task.deadline))
+    for project in snapshot.projects.values():
+        if deadline_visible(snapshot, NodeRef(NodeKind.PROJECT, project.id)) and project.deadline:
+            entries.append((NodeRef(NodeKind.PROJECT, project.id), project.deadline))
+    entries.sort(
+        key=lambda entry: (
+            entry[1].on_date,
+            entry[1].at_time is not None,
+            entry[1].at_time or datetime.min.time(),
+            snapshot.get_name(entry[0]).casefold(),
+        )
+    )
+    return entries
 
 # ---------------------------------------------------------------------------
 # Evaluation
@@ -405,8 +490,13 @@ def priority_narrative(snapshot: WorkspaceSnapshot, evaluation: Evaluation, now:
     return items, "\n".join(lines)
 
 # ---------------------------------------------------------------------------
-# Recurrence windows
+# Recurrence Series scheduling
 # ---------------------------------------------------------------------------
+# The four-hour grace period and the seven-day correction period are fixed by
+# the recurring-Tasks architecture; neither is user-configurable.
+GRACE_PERIOD = timedelta(hours=4)
+RETENTION_PERIOD = timedelta(days=7)
+
 def _month_day(year: int, month: int, day: int) -> date | None:
     last = calendar.monthrange(year, month)[1]
     if day < 0: day = last + day + 1
@@ -417,78 +507,107 @@ def _add_months(year: int, month: int, offset: int) -> tuple[int, int]:
     index = (year * 12 + (month - 1)) + offset
     return index // 12, index % 12 + 1
 
-def latest_occurrence(rule: RecurrenceRule, now: datetime) -> datetime | None:
-    """Most recent configured window at or before ``now``.
+def series_anchor(series: RecurrenceSeries) -> date:
+    """Calendar anchor for occurrence generation (local wall-clock dates)."""
+    if series.starts_on is not None: return series.starts_on
+    if series.created_at is not None: return series.created_at.date()
+    return datetime.now().date()
 
-    The reset hour/minute selects the moment inside the window at which the task
-    returns to Ready status. The idempotency marker is ``last_reset_window``.
+def _series_weekdays(series: RecurrenceSeries, anchor: date) -> list[int]:
+    codes = series.by_day_list or [WEEKDAY_CODES[anchor.weekday()]]
+    return sorted({WEEKDAY_CODES.index(code) for code in codes if code in WEEKDAY_CODES})
+
+def _candidate_dates(
+    series: RecurrenceSeries, after_date: date, *, max_periods: int = 10_000
+) -> Iterable[date]:
+    """Yield occurrence dates at or after ``after_date`` in chronological order.
+
+    Generation is calendar-based (day / week / month / year arithmetic on the
+    local date) and therefore preserves local wall-clock time across daylight
+    saving transitions. Months that lack the configured day (for example the
+    31st) are skipped rather than clamped, matching calendar recurrence rules.
     """
-    anchor = (rule.created_at or now).date()
-    today = now.date()
-    clock = time(rule.reset_hour, rule.reset_minute)
-    interval = max(1, int(rule.interval or 1))
-    candidates: list[date] = []
+    anchor = series_anchor(series)
+    interval = max(1, int(series.interval or 1))
+    frequency = series.frequency
 
-    if rule.frequency is RecurrenceFrequency.DAILY:
-        diff = (today - anchor).days
-        if diff >= 0:
-            base = (diff // interval) * interval
-            candidates.append(anchor + timedelta(days=base))
-            candidates.append(anchor + timedelta(days=base - interval))
+    if frequency is RecurrenceFrequency.DAILY:
+        offset = max(0, (after_date - anchor).days)
+        current = anchor + timedelta(days=(offset // interval) * interval)
+        for _ in range(max_periods):
+            if current >= after_date: yield current
+            current += timedelta(days=interval)
+        return
 
-    elif rule.frequency is RecurrenceFrequency.WEEKLY:
-        codes = rule.by_day_list or [WEEKDAY_CODES[anchor.weekday()]]
-        weekdays = sorted({WEEKDAY_CODES.index(code) for code in codes if code in WEEKDAY_CODES})
+    if frequency is RecurrenceFrequency.WEEKLY:
         anchor_week = anchor - timedelta(days=anchor.weekday())
-        current_week = today - timedelta(days=today.weekday())
-        weeks = (current_week - anchor_week).days // 7
-        if weeks >= 0:
-            base = anchor_week + timedelta(weeks=(weeks // interval) * interval)
+        weeks = max(0, (after_date - anchor_week).days // (7 * interval))
+        week = anchor_week + timedelta(weeks=weeks * interval)
+        weekdays = _series_weekdays(series, anchor)
+        for _ in range(max_periods):
             for weekday in weekdays:
-                candidate = base + timedelta(days=weekday)
-                candidates.append(candidate)
-            previous = base - timedelta(weeks=interval)
-            for weekday in weekdays: candidates.append(previous + timedelta(days=weekday))
+                candidate = week + timedelta(days=weekday)
+                if candidate >= anchor and candidate >= after_date: yield candidate
+            week += timedelta(weeks=interval)
+        return
 
-    elif rule.frequency is RecurrenceFrequency.MONTHLY:
-        months = (today.year - anchor.year) * 12 + (today.month - anchor.month)
-        if months >= 0:
-            day = rule.by_month_day if rule.by_month_day is not None else anchor.day
-            for offset in ((months // interval) * interval, ((months // interval) * interval) - interval):
-                year, month = _add_months(anchor.year, anchor.month, offset)
-                candidate = _month_day(year, month, day)
-                if candidate: candidates.append(candidate)
+    if frequency is RecurrenceFrequency.MONTHLY:
+        month_offset = max(0, (after_date.year - anchor.year) * 12 + (after_date.month - anchor.month))
+        year, month = _add_months(anchor.year, anchor.month, (month_offset // interval) * interval)
+        day = series.by_month_day if series.by_month_day is not None else anchor.day
+        for _ in range(max_periods):
+            candidate = _month_day(year, month, day)
+            if candidate is not None and candidate >= anchor and candidate >= after_date:
+                yield candidate
+            year, month = _add_months(year, month, interval)
+        return
 
-    else:  # YEARLY
-        years = today.year - anchor.year
-        if years >= 0:
-            month = anchor.month
-            day = rule.by_month_day if rule.by_month_day is not None else anchor.day
-            for offset in ((years // interval) * interval, ((years // interval) * interval) - interval):
-                candidate = _month_day(anchor.year + offset, month, day)
-                if candidate: candidates.append(candidate)
+    # YEARLY
+    year_offset = max(0, after_date.year - anchor.year)
+    year = anchor.year + (year_offset // interval) * interval
+    month = anchor.month
+    day = series.by_month_day if series.by_month_day is not None else anchor.day
+    for _ in range(max_periods):
+        candidate = _month_day(year, month, day)
+        if candidate is not None and candidate >= anchor and candidate >= after_date:
+            yield candidate
+        year += interval
 
-    best: datetime | None = None
-    for candidate in candidates:
-        moment = datetime.combine(candidate, clock)
-        if moment > now: continue
-        if rule.until_date is not None and moment > rule.until_date: continue
-        if best is None or moment > best: best = moment
-    return best
+def occurrence_start(series: RecurrenceSeries, occurrence_date: date) -> datetime:
+    """Local wall-clock start of one execution."""
+    return datetime.combine(occurrence_date, time(series.reset_hour, series.reset_minute))
 
-def recurrence_due(rule: RecurrenceRule, now: datetime) -> datetime | None:
-    occurrence = latest_occurrence(rule, now)
-    if occurrence is None: return None
-    if rule.last_reset_window is not None and rule.last_reset_window >= occurrence: return None
-    return occurrence
+def occurrence_end(series: RecurrenceSeries, start: datetime) -> datetime:
+    """Local wall-clock end of one execution's scheduled block.
 
-def next_occurrence(rule: RecurrenceRule, after: datetime) -> datetime | None:
-    probe = after
-    for _ in range(400):
-        probe = probe + timedelta(days=1)
-        occurrence = latest_occurrence(rule, probe)
-        if occurrence is not None and occurrence > after: return occurrence
+    A window whose end clock is at or before its start clock crosses midnight.
+    """
+    end = start.replace(
+        hour=int(series.end_hour), minute=int(series.end_minute), second=0, microsecond=0
+    )
+    if (int(series.end_hour), int(series.end_minute)) <= (int(series.reset_hour), int(series.reset_minute)):
+        end += timedelta(days=1)
+    return end
+
+def next_occurrence(series: RecurrenceSeries, after: datetime) -> datetime | None:
+    """First occurrence strictly after ``after`` within the rule's end bound."""
+    after = _local_naive(after)
+    for candidate in _candidate_dates(series, after.date()):
+        moment = occurrence_start(series, candidate)
+        if moment <= after: continue
+        if series.until_date is not None and moment > series.until_date: return None
+        return moment
     return None
+
+def grace_deadline(task) -> datetime | None:
+    """Fixed four-hour window after a recurring execution's scheduled end."""
+    if not task.is_recurring or task.scheduled_end is None: return None
+    return task.scheduled_end + GRACE_PERIOD
+
+def retention_deadline(task) -> datetime | None:  # type: ignore[no-untyped-def]
+    """End of the seven-day correction period for a terminated execution."""
+    if not task.is_recurring: return None
+    return task.recurrence_finalize_at
 
 def gate_summary(snapshot: WorkspaceSnapshot, evaluation: Evaluation, ref: NodeRef) -> str:
     status = evaluation.for_ref(ref)

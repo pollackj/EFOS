@@ -14,6 +14,9 @@ class FlowWorkspace(QWidget):
     create_requested = pyqtSignal(object)
     mutated = pyqtSignal(str)
     toast_requested = pyqtSignal(str, str)
+    # Emitted when the user selects a node on the canvas. The Dashboard uses it
+    # to mirror the selection into Manage when Linked mode is active.
+    selection_changed = pyqtSignal(object)
 
     def __init__(self, service: EFOSService, layout_store: LayoutStore, parent: QWidget | None = None):
         super().__init__(parent)
@@ -130,6 +133,20 @@ class FlowWorkspace(QWidget):
             return True
         return False
 
+    def apply_selection(self, ref: NodeRef | None) -> bool:
+        """Select a node (or clear) without re-emitting the user-selection signal.
+
+        Used by the Dashboard's Linked/Unlinked controller and by refresh
+        reconciliation so a programmatic mirror cannot feed back into Manage.
+        """
+        if ref is not None and ref.key not in self.scene.node_items: return False
+        self.scene.blockSignals(True)
+        try: self.scene.select_ref(ref)
+        finally: self.scene.blockSignals(False)
+        if ref is None: self.inspector.set_ref(None, self.view)
+        else: self.inspector.set_ref(ref, self.view)
+        return True
+
     def flush_notes(self) -> bool: return self.inspector.commit_note()
 
     def shutdown(self) -> None: self.inspector.commit_note(announce=False)
@@ -140,11 +157,13 @@ class FlowWorkspace(QWidget):
         if isinstance(item, NodeRef):
             if not self.inspector.commit_note(): return
             self.inspector.set_ref(item, self.view)
+            self.selection_changed.emit(item)
         else: self._status("Dependency selected · press Delete to remove it", "info")
 
     def _activate_node(self, ref: NodeRef) -> None:
         if not self.inspector.commit_note(): return
         self.inspector.set_ref(ref, self.view)
+        self.selection_changed.emit(ref)
 
     def _connect(self, source: NodeRef, target: NodeRef) -> None:
         try: kind = self.service.connect(source, target)
@@ -197,7 +216,7 @@ class FlowWorkspace(QWidget):
         if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
         self.temporal_drawer.adjustSize()
         insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
-        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 8)
+        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 20)
         y = max(8, self.height() - self.temporal_drawer.height() - 8)
         self.temporal_drawer.move(x, y)
         if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()

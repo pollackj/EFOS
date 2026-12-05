@@ -292,6 +292,13 @@ def draw_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
         painter.drawRoundedRect(QRectF(3.5, 5, 17, 14), 2, 2)
         painter.drawEllipse(QPointF(8.5, 9.5), 1.5, 1.5)
         painter.drawPolyline(QPolygonF([QPointF(5, 17), QPointF(10, 12), QPointF(14, 16), QPointF(17, 13), QPointF(20, 16)]))
+    elif name == "help":
+        painter.drawEllipse(QPointF(12, 12), 8.5, 8.5)
+        path = QPainterPath(QPointF(9.6, 9.4))
+        path.cubicTo(9.6, 7.6, 14.4, 7.6, 14.4, 9.8)
+        path.cubicTo(14.4, 11.4, 12.0, 11.8, 12.0, 13.5)
+        painter.drawPath(path)
+        painter.drawEllipse(QPointF(12.0, 16.4), 0.7, 0.7)
     else: painter.drawEllipse(QPointF(12, 12), 7, 7)
     painter.restore()
 

@@ -1,9 +1,11 @@
 """Application-level background scheduling.
 
-A lightweight QTimer pulse runs once every 60 seconds. It evaluates recurring
-Tasks against their configured window, resets completed instances exactly once
-per window (idempotent), and leaves dependency enforcement to the database
-trigger. No PostgreSQL server extension is required.
+A lightweight QTimer pulse runs once every 60 seconds. It reconciles every
+active Recurrence Series: grace-expired executions are auto-deferred, interrupted
+succession is finished, series without an open execution receive their next
+applicable Task, and expired seven-day retentions are finalized. Each operation
+is transactionally guarded, so repeated pulses are idempotent. No PostgreSQL
+server extension is required.
 """
 from __future__ import annotations
 import logging

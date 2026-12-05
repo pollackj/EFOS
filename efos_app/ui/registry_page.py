@@ -1,6 +1,6 @@
 """Sortable registry, object-type filters, and autocomplete search."""
 from __future__ import annotations
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -19,15 +19,15 @@ from PyQt6.QtWidgets import (
 )
 
 from ..errors import EFOSError
-from ..formatting import fmt_date, fmt_relative, recurrence_span, schedule_span
-from ..logic import availability_summary, condition_truth_label
+from ..formatting import deadline_span, fmt_date, fmt_relative, recurrence_span, schedule_span
+from ..logic import availability_summary, condition_truth_label, project_in_registry, ref_in_registry, task_in_registry
 from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import confirm_dialog
 from .icons import icon
-from .inspector import InspectorPanel
+from .inspector import InspectorPanel, TemporalDrawer
 from .theme import c, fs, rgba
-from .widgets import (EmptyState, InspectorSplitter, SegmentedControl, page_margins, toolbar_row)
+from .widgets import EmptyState, InspectorSplitter, NewEntityButton, PANE_GUTTER, SegmentedControl, page_margins, toolbar_row
 
 TASK_HEADERS = ["TASK", "STATUS", "CONDITIONS", "RECURRING", "CREATED"]
 PROJECT_HEADERS = ["PROJECT", "STATE", "CONDITIONS", "CREATED"]
@@ -56,6 +56,9 @@ STATE_ORDER = {
     "true": 2,
 }
 TASK_STATUS_PRIORITY = ("blocked", "ready", "completed", "deferred")
+# The Registry only ever contains closed Tasks, so its operational label lists
+# the two statuses that can actually appear.
+REGISTRY_TASK_PRIORITY = ("completed", "deferred")
 
 ALL_STATE_PRIORITY = (
     ("task", "blocked"),
@@ -73,7 +76,6 @@ ALL_STATE_PRIORITY = (
 
 class RegistryPage(QWidget):
     create_requested = pyqtSignal(object)
-    open_flow = pyqtSignal(object)
     mutated = pyqtSignal(str)
     toast_requested = pyqtSignal(str, str)
 
@@ -96,28 +98,47 @@ class RegistryPage(QWidget):
         page_margins(root)
         root.setSpacing(12)
 
-        self.toolbar, top = toolbar_row()
+        self._syncing_toolbar = False
+        self.toolbar, self.toolbar_layout = toolbar_row()
+        self.toolbar_layout.setSpacing(0)
+
+        # Left toolbar zone: matches the width of the left table pane
+        self.left_toolbar = QWidget()
+        left_tb_layout = QHBoxLayout(self.left_toolbar)
+        left_tb_layout.setContentsMargins(0, 0, 0, 0)
+        left_tb_layout.setSpacing(10)
+
         self.segments = SegmentedControl(["All", "Tasks", "Projects", "Conditions"])
         self.segments.select(1, emit=False)
         self.segments.changed.connect(self._change_filter)
-        top.addWidget(self.segments)
+        left_tb_layout.addWidget(self.segments)
+
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search tasks, projects, conditions…")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(300)
+        self.search.setMinimumWidth(240)
         self.search.addAction(icon("search", c("muted"), 15), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textEdited.connect(self._search_edited)
         self.search.textChanged.connect(self._populate)
-        top.addWidget(self.search, 1)
-        self.flow_button = QPushButton("Open in flow")
-        self.flow_button.setEnabled(False)
-        self.flow_button.clicked.connect(self._open_selected_in_flow)
-        top.addWidget(self.flow_button)
-        self.new_button = QPushButton("New task")
-        self.new_button.setProperty("variant", "primary")
-        self.new_button.setIcon(icon("plus", "#FFFFFF", 14))
-        self.new_button.clicked.connect(lambda: self.create_requested.emit(self.kind or NodeKind.TASK))
-        top.addWidget(self.new_button)
+        left_tb_layout.addWidget(self.search, 1)
+        self.toolbar_layout.addWidget(self.left_toolbar, 1)
+
+        # Center gutter matching the splitter handle width
+        self.toolbar_gutter = QWidget()
+        self.toolbar_gutter.setFixedWidth(PANE_GUTTER)
+        self.toolbar_layout.addWidget(self.toolbar_gutter)
+
+        # Right toolbar zone: sits directly above the InspectorPanel
+        self.right_toolbar = QWidget()
+        right_tb_layout = QHBoxLayout(self.right_toolbar)
+        right_tb_layout.setContentsMargins(0, 0, 0, 0)
+        right_tb_layout.setSpacing(8)
+
+        self.new_button = NewEntityButton()
+        self.new_button.create_requested.connect(self.create_requested)
+        right_tb_layout.addWidget(self.new_button)
+        right_tb_layout.addStretch(1)
+        self.toolbar_layout.addWidget(self.right_toolbar)
         root.addWidget(self.toolbar)
 
         splitter = InspectorSplitter()
@@ -143,7 +164,6 @@ class RegistryPage(QWidget):
         self.table.horizontalHeader().setSectionsClickable(True)
         self.table.horizontalHeader().sectionClicked.connect(self._sort_by_column)
         self.table.itemSelectionChanged.connect(self._on_selection)
-        self.table.doubleClicked.connect(lambda _: self._open_selected_in_flow())
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
 
@@ -175,7 +195,8 @@ class RegistryPage(QWidget):
         self.empty_button.clicked.connect(lambda: self.create_requested.emit(self.kind or NodeKind.TASK))
         self.empty_state = EmptyState(
             "No matching records",
-            "Create a record or adjust the search and object-type filter.",
+            "Completed and Deferred Tasks, Resolved and Shelved Projects, and "
+            "Conditions appear here. Adjust the search or object-type filter.",
             "registry",
             self.empty_button,
         )
@@ -211,6 +232,14 @@ class RegistryPage(QWidget):
         splitter.setStretchFactor(0, 1)
         root.addWidget(splitter, 1)
         self.splitter = splitter
+        splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
+
+        # The Registry Inspector shares the same Temporal Drawer component, so
+        # closed Tasks and Projects keep their Deadline editable metadata.
+        self.temporal_drawer = TemporalDrawer(self.service, self)
+        self.inspector.attach_temporal_drawer(self.temporal_drawer)
+        self.inspector.temporal_drawer_toggled.connect(lambda _open: self._position_temporal_drawer())
+        splitter.splitterMoved.connect(lambda *_args: self._position_temporal_drawer())
 
         self.completer = QCompleter(self)
         self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -237,12 +266,47 @@ class RegistryPage(QWidget):
         self.view = view
         self._refresh_completer()
         self._populate()
+        # Registry selection is independent of the Dashboard, but a lifecycle
+        # transition that moves an entity out of the Registry must not leave a
+        # stale Inspector selection behind.
         if self._selected_ref is not None:
-            if view.snapshot.exists(self._selected_ref): self.inspector.set_view(view)
-            else:
+            if not ref_in_registry(view.snapshot, self._selected_ref):
                 self._selected_ref = None
                 self.inspector.set_ref(None, view)
+            else: self.inspector.set_view(view)
         else: self.inspector.set_ref(None, view)
+
+    def _position_temporal_drawer(self) -> None:
+        if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
+        self.temporal_drawer.adjustSize()
+        insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
+        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 20)
+        y = max(8, self.height() - self.temporal_drawer.height() - 8)
+        self.temporal_drawer.move(x, y)
+        if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()
+
+    def _sync_toolbar_geometry(self) -> None:
+        if self._syncing_toolbar or not hasattr(self, "right_toolbar") or not hasattr(self, "splitter"): return
+        self._syncing_toolbar = True
+        try:
+            self.toolbar_gutter.setFixedWidth(max(0, self.splitter.handleWidth()))
+            sizes = self.splitter.sizes()
+            width = int(sizes[1]) if len(sizes) >= 2 and sizes[1] > 0 else int(self.splitter.pane_width() or 360)
+            self.right_toolbar.setFixedWidth(width)
+        finally: self._syncing_toolbar = False
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync_toolbar_geometry)
+        QTimer.singleShot(0, self._position_temporal_drawer)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._sync_toolbar_geometry()
+        self._position_temporal_drawer()
+
+    def shutdown(self) -> None:
+        self.inspector.commit_note(announce=False)
 
     def flush_notes(self) -> bool: return self.inspector.commit_note()
 
@@ -253,7 +317,6 @@ class RegistryPage(QWidget):
         self._selected_ref = None
         self.inspector.set_ref(None, self.view)
         label = (self.kind.label.lower() if self.kind else "record")
-        self.new_button.setText(f"New {label}")
         self.empty_button.setText(f"Create {label}")
         self._update_headers()
         self._refresh_completer()
@@ -306,11 +369,13 @@ class RegistryPage(QWidget):
                 refs = [
                     NodeRef(kind, task.id)
                     for task in snapshot.tasks.values()
+                    if task_in_registry(task)
                 ]
             elif kind is NodeKind.PROJECT:
                 refs = [
                     NodeRef(kind, project.id)
                     for project in snapshot.projects.values()
+                    if project_in_registry(project)
                 ]
             else:
                 refs = [
@@ -338,7 +403,6 @@ class RegistryPage(QWidget):
         self.kind = ref.kind
         self.segments.select(target_index, emit=False)
         label = self.kind.label.lower()
-        self.new_button.setText(f"New {label}")
         self.empty_button.setText(f"Create {label}")
         self.sort_key = "name"
         self.sort_ascending = True
@@ -359,6 +423,7 @@ class RegistryPage(QWidget):
         evaluation = self.view.evaluation
         rows: list[dict] = []
         for task in snapshot.tasks.values():
+            if not task_in_registry(task): continue
             rows.append(
                 {
                     "ref": NodeRef(NodeKind.TASK, task.id),
@@ -373,12 +438,20 @@ class RegistryPage(QWidget):
                         f"{task.name}\nStatus: {task.current_state.label}\n"
                         f"Availability: {availability_summary(task.availability)}\n"
                         f"Schedule: {schedule_span(task)}\n"
+                        f"Deadline: {deadline_span(task.deadline)}\n"
                         f"Recurrence: {recurrence_span(task)}"
+                        + (
+                            f"\nSeries totals: {task.recurrence.completed_count} completed · "
+                            f"{task.recurrence.deferred_count} deferred"
+                            if task.recurrence is not None
+                            else ""
+                        )
                     ),
                     "meta": schedule_span(task),
                 }
             )
         for project in snapshot.projects.values():
+            if not project_in_registry(project): continue
             rows.append(
                 {
                     "ref": NodeRef(NodeKind.PROJECT, project.id),
@@ -391,7 +464,8 @@ class RegistryPage(QWidget):
                     "value": None,
                     "tooltip": (
                         f"{project.name}\nRequirements undefined: "
-                        f"{project.resolution_conditions_unknown}"
+                        f"{project.resolution_conditions_unknown}\n"
+                        f"Deadline: {deadline_span(project.deadline)}"
                     ),
                     "meta": "Requirements Undefined"
                     if project.resolution_conditions_unknown
@@ -459,12 +533,11 @@ class RegistryPage(QWidget):
         self.count_label.setText(f"{len(rows)} of {total} record{'s' if total != 1 else ''}{filtered_note}")
         direction = "ascending" if self.sort_ascending else "descending"
         if self.sort_key == "state" and self.kind is NodeKind.TASK:
-            priority = " → ".join(name.title() for name in TASK_STATUS_PRIORITY)
+            priority = " → ".join(name.title() for name in REGISTRY_TASK_PRIORITY)
             self.sort_label.setText(f"{priority} · {direction}")
         else: self.sort_label.setText(f"Sorted by {self.sort_key} · {direction}")
         if self._selected_ref is not None: self._select_ref(self._selected_ref)
         else: self.table.clearSelection()
-        self.flow_button.setEnabled(self._selected_ref is not None)
 
     def _cells(self, row: dict, keys: list[str]) -> list[tuple[str, str, str]]:
         colors = {
@@ -555,18 +628,33 @@ class RegistryPage(QWidget):
 
     def _on_selection(self) -> None:
         ref = self._selected()
-        if ref is None:
-            self.flow_button.setEnabled(False)
-            return
+        if ref is None: return
         if ref != self._selected_ref:
             if not self.inspector.commit_note(): return
             self._selected_ref = ref
             self.inspector.set_ref(ref, self.view)
-        self.flow_button.setEnabled(True)
 
-    def _open_selected_in_flow(self) -> None:
-        ref = self._selected()
-        if ref is not None: self.open_flow.emit(ref)
+    def open_ref(self, ref: NodeRef) -> None:
+        """Select a Registry-eligible entity, switching the filter if needed."""
+        if self.view is None or not ref_in_registry(self.view.snapshot, ref): return
+        if not self.inspector.commit_note(): return
+        if self.kind is not ref.kind:
+            self.kind = ref.kind
+            self._selected_ref = None
+            self.segments.select(
+                {None: 0, NodeKind.TASK: 1, NodeKind.PROJECT: 2, NodeKind.CONDITION: 3}[ref.kind],
+                emit=False,
+            )
+            self.sort_key, self.sort_ascending = self._default_sort(self.kind)
+            label = self.kind.label.lower()
+            self.empty_button.setText(f"Create {label}")
+            self._update_headers()
+            self._refresh_completer()
+            self._populate()
+        self._selected_ref = ref
+        self._select_ref(ref)
+        self.inspector.set_ref(ref, self.view)
+        self._selected_ref = ref
 
     def _inspector_mutated(self, message: str) -> None:
         if self._selected_ref is not None and self.view is not None:
@@ -581,12 +669,17 @@ class RegistryPage(QWidget):
         if ref is None or self.view is None: return
         menu = QMenu(self)
         menu.addAction("Open properties", lambda: self.inspector.set_ref(ref, self.view))
-        menu.addAction("Open in flow", lambda: self.open_flow.emit(ref))
         menu.addSeparator()
         if ref.kind is NodeKind.TASK:
             task = self.view.snapshot.tasks.get(ref.id)
             if task and task.current_state in (TaskState.COMPLETED, TaskState.DEFERRED):
-                menu.addAction("Reopen task", lambda: self._reopen(ref))
+                if task.is_recurring:
+                    # A recurring execution is never reopened. A deferred
+                    # outcome can be corrected inside its retention period.
+                    if task.current_state is TaskState.DEFERRED:
+                        menu.addAction("Correct to completed", lambda: self._correct(ref))
+                else:
+                    menu.addAction("Reopen task", lambda: self._reopen(ref))
         elif ref.kind is NodeKind.PROJECT:
             project = self.view.snapshot.projects.get(ref.id)
             if project and project.current_state is ProjectState.SHELVED:
@@ -604,6 +697,13 @@ class RegistryPage(QWidget):
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Task reopened · dependency evaluation re-triggered")
+
+    def _correct(self, ref: NodeRef) -> None:
+        try: self.service.correct_execution(ref.id)
+        except EFOSError as exc:
+            self.toast_requested.emit(str(exc), "error")
+            return
+        self.mutated.emit("Outcome corrected · series totals update at finalization")
 
     def _unshelve(self, ref: NodeRef) -> None:
         try: self.service.unshelve_project(ref.id)

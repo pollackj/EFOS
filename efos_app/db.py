@@ -6,7 +6,8 @@ Startup follows the specification exactly:
 2. open a maintenance connection to the server's ``postgres`` database;
 3. check whether the target database exists;
 4. create it outside a transaction when missing;
-5. apply the additive 2.0.0 → 2.1.0 migration when that predecessor is found;
+5. apply any supported row-preserving migration
+   (2.0.0 → 2.1.0 → 2.2.0 → 2.3.0 → 2.4.0) when that predecessor is found;
 6. reconnect to the target and execute the canonical schema byte-for-byte when
    the database is empty;
 7. verify every table, index, trigger, enum, and required column;
@@ -39,6 +40,10 @@ EFOS_TABLES = frozenset(
         "conditions",
         "notes",
         "tasks",
+        "recurrence_series",
+        "recurrence_series_availability",
+        "recurrence_series_preconditions",
+        "recurrence_series_prerequisites",
         "projects",
         "task_preconditions",
         "project_preconditions",
@@ -47,7 +52,6 @@ EFOS_TABLES = frozenset(
         "task_notes",
         "project_notes",
         "condition_notes",
-        "task_recurrence_rules",
         "task_availability_windows",
         "events",
         "assistant_threads",
@@ -71,6 +75,7 @@ EFOS_TRIGGERS = frozenset(
         "refresh_note_timestamp",
         "touch_custom_query_timestamp",
         "touch_assistant_thread_timestamp",
+        "touch_recurrence_series_timestamp",
         "events_immutable_update_delete",
         "validate_task_status_before_update",
         "validate_project_resolved_before_update",
@@ -82,9 +87,14 @@ EFOS_TRIGGERS = frozenset(
 EFOS_INDEXES = frozenset(
     {
         "idx_tasks_schedule",
+        "idx_tasks_deadline",
         "idx_tasks_state",
+        "idx_tasks_series",
+        "idx_tasks_finalize",
         "idx_task_availability_task",
         "idx_projects_state",
+        "idx_projects_deadline",
+        "idx_recurrence_series_active",
         "idx_events_occurred",
         "idx_events_entity",
         "idx_assistant_messages_thread",
@@ -96,6 +106,9 @@ EFOS_INDEXES = frozenset(
         "project_prerequisites_task_source_uq",
         "task_prerequisites_project_source_uq",
         "task_prerequisites_task_source_uq",
+        "recurrence_series_current_task_uq",
+        "recurrence_template_prerequisites_project_source_uq",
+        "recurrence_template_prerequisites_task_source_uq",
     }
 )
 
@@ -103,21 +116,19 @@ EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
     "tasks": {
         "id",
         "name",
-        "is_recurring",
         "current_state",
         "previous_state",
         "created_at",
         "scheduled_start",
         "scheduled_end",
+        "recurrence_series_id",
+        "recurrence_finalize_at",
+        "deadline_date",
+        "deadline_time",
     },
-    "projects": {"id", "name", "current_state", "previous_state", "resolution_conditions_unknown", "created_at"},
-    "conditions": {"id", "display_name", "evaluation_state", "created_at"},
-    "task_preconditions": {"task_id", "condition_id"},
-    "project_preconditions": {"project_id", "condition_id"},
-    "task_prerequisites": {"task_id", "source_task_id", "source_project_id"},
-    "project_prerequisites": {"project_id", "source_task_id", "source_project_id"},
-    "task_recurrence_rules": {
-        "task_id",
+    "recurrence_series": {
+        "id",
+        "template_name",
         "frequency",
         "interval",
         "by_day",
@@ -126,8 +137,39 @@ EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
         "until_date",
         "reset_hour",
         "reset_minute",
-        "last_reset_window",
+        "end_hour",
+        "end_minute",
+        "starts_on",
+        "next_occurrence_at",
+        "occurrences_created",
+        "current_task_id",
+        "completed_count",
+        "deferred_count",
+        "active",
+        "template_note",
+        "created_at",
+        "updated_at",
+        "template_deadline_offset_days",
+        "template_deadline_time",
     },
+    "recurrence_series_availability": {"id", "series_id", "weekday", "start_minute", "end_minute"},
+    "recurrence_series_preconditions": {"series_id", "condition_id"},
+    "recurrence_series_prerequisites": {"id", "series_id", "source_task_id", "source_project_id"},
+    "projects": {
+        "id",
+        "name",
+        "current_state",
+        "previous_state",
+        "resolution_conditions_unknown",
+        "created_at",
+        "deadline_date",
+        "deadline_time",
+    },
+    "conditions": {"id", "display_name", "evaluation_state", "created_at"},
+    "task_preconditions": {"task_id", "condition_id"},
+    "project_preconditions": {"project_id", "condition_id"},
+    "task_prerequisites": {"task_id", "source_task_id", "source_project_id"},
+    "project_prerequisites": {"project_id", "source_task_id", "source_project_id"},
     "task_availability_windows": {"id", "task_id", "weekday", "start_minute", "end_minute"},
     "notes": {"id", "content", "updated_at"},
     "events": {"id", "occurred_at", "event_type", "entity_type", "entity_id", "summary", "details"},
@@ -151,11 +193,28 @@ EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-# The 2.0.0 table set is the supported migration predecessor. The migration is
-# additive: it creates the availability table, its index, and its foreign key,
-# then bumps schema_meta. Existing rows and relationships are untouched.
-EFOS_TABLES_V2_0 = frozenset(EFOS_TABLES - {"task_availability_windows"})
+# Supported migration predecessors. The 2.2.0 migration retires
+# task_recurrence_rules in favour of recurrence_series and its template tables;
+# the 2.3.0 migration adds the optional Task/Project Deadline columns; the 2.4.0
+# migration moves recurring Deadlines into the Series template and removes the
+# old "no Deadline on a recurring Task" restriction.
+EFOS_TABLES_V2_1 = frozenset(
+    (EFOS_TABLES - {
+        "recurrence_series",
+        "recurrence_series_availability",
+        "recurrence_series_preconditions",
+        "recurrence_series_prerequisites",
+    })
+    | {"task_recurrence_rules"}
+)
+EFOS_TABLES_V2_0 = frozenset(EFOS_TABLES_V2_1 - {"task_availability_windows"})
+# 2.2.0, 2.3.0, and 2.4.0 share the same tables; only columns/constraints differ.
+EFOS_TABLES_V2_2 = frozenset(EFOS_TABLES)
+EFOS_TABLES_V2_3 = frozenset(EFOS_TABLES)
 SCHEMA_VERSION_V2_0 = "2.0.0"
+SCHEMA_VERSION_V2_1 = "2.1.0"
+SCHEMA_VERSION_V2_2 = "2.2.0"
+SCHEMA_VERSION_V2_3 = "2.3.0"
 
 MIGRATION_2_1_0_SQL = """
 CREATE TABLE public.task_availability_windows (
@@ -184,21 +243,292 @@ COMMENT ON COLUMN public.task_availability_windows.start_minute IS 'Minutes afte
 COMMENT ON COLUMN public.task_availability_windows.end_minute IS 'Minutes after local midnight; exclusive, up to 1440 (midnight).';
 """
 
-def migrate_v2_0_to_v2_1(cur: Any, existing_tables: set[str]) -> bool:
-    """Apply the additive 2.0.0 → 2.1.0 schema migration in the caller's transaction.
+MIGRATION_2_2_0_SQL = """
+CREATE TABLE public.recurrence_series (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    template_name character varying(255) NOT NULL,
+    frequency public.recurrence_frequency NOT NULL,
+    "interval" integer DEFAULT 1 NOT NULL,
+    by_day character varying(50),
+    by_month_day integer,
+    occurrence_count integer,
+    until_date timestamp without time zone,
+    reset_hour smallint DEFAULT 18 NOT NULL,
+    reset_minute smallint DEFAULT 0 NOT NULL,
+    end_hour smallint DEFAULT 19 NOT NULL,
+    end_minute smallint DEFAULT 0 NOT NULL,
+    starts_on date NOT NULL,
+    next_occurrence_at timestamp without time zone,
+    occurrences_created integer DEFAULT 0 NOT NULL,
+    current_task_id uuid,
+    completed_count integer DEFAULT 0 NOT NULL,
+    deferred_count integer DEFAULT 0 NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    template_note text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT recurrence_series_pkey PRIMARY KEY (id),
+    CONSTRAINT recurrence_series_interval_positive CHECK (("interval" > 0)),
+    CONSTRAINT recurrence_series_month_day CHECK (((by_month_day IS NULL) OR ((by_month_day >= '-31'::integer) AND (by_month_day <= 31) AND (by_month_day <> 0)))),
+    CONSTRAINT recurrence_series_occurrence_count CHECK (((occurrence_count IS NULL) OR (occurrence_count > 0))),
+    CONSTRAINT recurrence_series_exclusive_end CHECK (((occurrence_count IS NULL) OR (until_date IS NULL))),
+    CONSTRAINT recurrence_series_reset_hour CHECK (((reset_hour >= 0) AND (reset_hour <= 23))),
+    CONSTRAINT recurrence_series_reset_minute CHECK (((reset_minute >= 0) AND (reset_minute <= 59))),
+    CONSTRAINT recurrence_series_end_hour CHECK (((end_hour >= 0) AND (end_hour <= 23))),
+    CONSTRAINT recurrence_series_end_minute CHECK (((end_minute >= 0) AND (end_minute <= 59))),
+    CONSTRAINT recurrence_series_occurrences_created CHECK ((occurrences_created >= 0)),
+    CONSTRAINT recurrence_series_completed_count CHECK ((completed_count >= 0)),
+    CONSTRAINT recurrence_series_deferred_count CHECK ((deferred_count >= 0))
+);
 
-    Returns True when the migration was applied. Returns False when the database
-    is not the known 2.0.0 predecessor (the caller then validates or aborts as
-    before). The migration never drops or recreates an existing table.
+CREATE TABLE public.recurrence_series_availability (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    series_id uuid NOT NULL,
+    weekday smallint NOT NULL,
+    start_minute smallint NOT NULL,
+    end_minute smallint NOT NULL,
+    CONSTRAINT recurrence_series_availability_pkey PRIMARY KEY (id),
+    CONSTRAINT recurrence_series_availability_unique UNIQUE (series_id, weekday, start_minute, end_minute),
+    CONSTRAINT recurrence_series_availability_weekday CHECK (((weekday >= 0) AND (weekday <= 6))),
+    CONSTRAINT recurrence_series_availability_start CHECK (((start_minute >= 0) AND (start_minute <= 1439))),
+    CONSTRAINT recurrence_series_availability_end CHECK (((end_minute > 0) AND (end_minute <= 1440))),
+    CONSTRAINT recurrence_series_availability_window CHECK ((end_minute > start_minute))
+);
+
+CREATE TABLE public.recurrence_series_preconditions (
+    series_id uuid NOT NULL,
+    condition_id uuid NOT NULL,
+    CONSTRAINT recurrence_series_preconditions_pkey PRIMARY KEY (series_id, condition_id)
+);
+
+CREATE TABLE public.recurrence_series_prerequisites (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    series_id uuid NOT NULL,
+    source_task_id uuid,
+    source_project_id uuid,
+    CONSTRAINT recurrence_series_prerequisites_pkey PRIMARY KEY (id),
+    CONSTRAINT recurrence_series_prerequisites_exactly_one_source CHECK ((((source_task_id IS NOT NULL) AND (source_project_id IS NULL)) OR ((source_task_id IS NULL) AND (source_project_id IS NOT NULL))))
+);
+
+ALTER TABLE public.tasks ADD COLUMN recurrence_series_id uuid;
+ALTER TABLE public.tasks ADD COLUMN recurrence_finalize_at timestamp without time zone;
+
+-- Preserve a record of legacy recurrence flags that had no stored rule.
+INSERT INTO public.events (event_type, entity_type, entity_id, summary, details)
+SELECT 'migration.recurrence_flag_cleared', 'task', t.id,
+       'Legacy is_recurring flag without a recurrence rule; retained as a one-shot Task',
+       jsonb_build_object('name', t.name, 'schema_version', '2.1.0')
+  FROM public.tasks t
+ WHERE t.is_recurring = true
+   AND NOT EXISTS (SELECT 1 FROM public.task_recurrence_rules r WHERE r.task_id = t.id);
+
+-- Each legacy rule becomes a Series whose id reuses the Task id (distinct
+-- tables, so no collision). The template is copied from the Task that owned
+-- the rule; the Task becomes the first execution (current unless terminal).
+INSERT INTO public.recurrence_series
+    (id, template_name, frequency, "interval", by_day, by_month_day,
+     occurrence_count, until_date, reset_hour, reset_minute, end_hour, end_minute,
+     starts_on, next_occurrence_at, occurrences_created, current_task_id,
+     completed_count, deferred_count, active, template_note, created_at, updated_at)
+SELECT t.id, t.name, r.frequency, r."interval", r.by_day, r.by_month_day,
+       r.occurrence_count, r.until_date, r.reset_hour, r.reset_minute,
+       r.end_hour, r.end_minute,
+       COALESCE(t.scheduled_start::date, r.created_at::date, CURRENT_DATE),
+       NULL, 1,
+       CASE WHEN t.current_state IN ('completed'::public.task_state, 'deferred'::public.task_state)
+            THEN NULL ELSE t.id END,
+       0, 0, true,
+       (SELECT n.content
+          FROM public.task_notes tn
+          JOIN public.notes n ON n.id = tn.note_id
+         WHERE tn.task_id = t.id),
+       COALESCE(r.created_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP
+  FROM public.task_recurrence_rules r
+  JOIN public.tasks t ON t.id = r.task_id;
+
+UPDATE public.tasks t
+   SET recurrence_series_id = t.id,
+       recurrence_finalize_at = CASE
+           WHEN t.current_state IN ('completed'::public.task_state, 'deferred'::public.task_state)
+           THEN CURRENT_TIMESTAMP + interval '7 days'
+           ELSE NULL
+       END
+ WHERE EXISTS (SELECT 1 FROM public.task_recurrence_rules r WHERE r.task_id = t.id);
+
+INSERT INTO public.recurrence_series_availability (series_id, weekday, start_minute, end_minute)
+SELECT a.task_id, a.weekday, a.start_minute, a.end_minute
+  FROM public.task_availability_windows a
+  JOIN public.task_recurrence_rules r ON r.task_id = a.task_id;
+
+INSERT INTO public.recurrence_series_preconditions (series_id, condition_id)
+SELECT tp.task_id, tp.condition_id
+  FROM public.task_preconditions tp
+  JOIN public.task_recurrence_rules r ON r.task_id = tp.task_id;
+
+INSERT INTO public.recurrence_series_prerequisites (series_id, source_task_id, source_project_id)
+SELECT tp.task_id, tp.source_task_id, tp.source_project_id
+  FROM public.task_prerequisites tp
+  JOIN public.task_recurrence_rules r ON r.task_id = tp.task_id;
+
+DROP TABLE public.task_recurrence_rules;
+ALTER TABLE public.tasks DROP COLUMN is_recurring;
+
+ALTER TABLE public.tasks DROP CONSTRAINT valid_task_transition;
+ALTER TABLE public.tasks ADD CONSTRAINT valid_task_transition CHECK ((((previous_state IS NULL) AND (current_state = ANY (ARRAY['ready'::public.task_state, 'blocked'::public.task_state]))) OR ((previous_state = 'ready'::public.task_state) AND (current_state = 'blocked'::public.task_state)) OR ((previous_state = 'ready'::public.task_state) AND (current_state = 'completed'::public.task_state)) OR ((previous_state = 'ready'::public.task_state) AND (current_state = 'deferred'::public.task_state)) OR ((previous_state = 'blocked'::public.task_state) AND (current_state = 'ready'::public.task_state)) OR ((previous_state = 'blocked'::public.task_state) AND (current_state = 'deferred'::public.task_state)) OR ((previous_state = 'completed'::public.task_state) AND (current_state = 'ready'::public.task_state)) OR ((previous_state = 'completed'::public.task_state) AND (current_state = 'blocked'::public.task_state)) OR ((previous_state = 'deferred'::public.task_state) AND (current_state = 'ready'::public.task_state)) OR ((previous_state = 'deferred'::public.task_state) AND (current_state = 'blocked'::public.task_state)) OR ((previous_state = 'deferred'::public.task_state) AND (current_state = 'completed'::public.task_state))));
+
+ALTER TABLE ONLY public.tasks
+    ADD CONSTRAINT tasks_recurrence_series_fk
+    FOREIGN KEY (recurrence_series_id) REFERENCES public.recurrence_series(id) ON DELETE SET NULL;
+ALTER TABLE ONLY public.recurrence_series
+    ADD CONSTRAINT recurrence_series_current_task_fk
+    FOREIGN KEY (current_task_id) REFERENCES public.tasks(id) ON DELETE SET NULL;
+ALTER TABLE ONLY public.recurrence_series_availability
+    ADD CONSTRAINT recurrence_series_availability_series_fk
+    FOREIGN KEY (series_id) REFERENCES public.recurrence_series(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.recurrence_series_preconditions
+    ADD CONSTRAINT recurrence_series_preconditions_series_fk
+    FOREIGN KEY (series_id) REFERENCES public.recurrence_series(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.recurrence_series_preconditions
+    ADD CONSTRAINT recurrence_series_preconditions_condition_fk
+    FOREIGN KEY (condition_id) REFERENCES public.conditions(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.recurrence_series_prerequisites
+    ADD CONSTRAINT recurrence_series_prerequisites_series_fk
+    FOREIGN KEY (series_id) REFERENCES public.recurrence_series(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.recurrence_series_prerequisites
+    ADD CONSTRAINT recurrence_series_prerequisites_source_task_fk
+    FOREIGN KEY (source_task_id) REFERENCES public.tasks(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.recurrence_series_prerequisites
+    ADD CONSTRAINT recurrence_series_prerequisites_source_project_fk
+    FOREIGN KEY (source_project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+CREATE INDEX idx_tasks_series ON public.tasks USING btree (recurrence_series_id) WHERE (recurrence_series_id IS NOT NULL);
+CREATE INDEX idx_tasks_finalize ON public.tasks USING btree (recurrence_finalize_at) WHERE (recurrence_finalize_at IS NOT NULL);
+CREATE INDEX idx_recurrence_series_active ON public.recurrence_series USING btree (active);
+CREATE UNIQUE INDEX recurrence_series_current_task_uq ON public.recurrence_series USING btree (current_task_id) WHERE (current_task_id IS NOT NULL);
+CREATE UNIQUE INDEX recurrence_template_prerequisites_project_source_uq ON public.recurrence_series_prerequisites USING btree (series_id, source_project_id) WHERE (source_project_id IS NOT NULL);
+CREATE UNIQUE INDEX recurrence_template_prerequisites_task_source_uq ON public.recurrence_series_prerequisites USING btree (series_id, source_task_id) WHERE (source_task_id IS NOT NULL);
+
+CREATE TRIGGER touch_recurrence_series_timestamp BEFORE UPDATE ON public.recurrence_series FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+COMMENT ON TABLE public.recurrence_series IS 'Internal structural Recurrence Series: recurrence rule, single mutable Task template, current execution reference, and finalization counters. Never a Registry entity, canvas node, or dependency target.';
+COMMENT ON COLUMN public.recurrence_series.current_task_id IS 'The single open execution Task. Updated transactionally when a successor is created.';
+COMMENT ON COLUMN public.recurrence_series.next_occurrence_at IS 'Candidate occurrence for the next execution; advanced past missed occurrences when succession occurs.';
+COMMENT ON COLUMN public.recurrence_series.completed_count IS 'Finalized completed executions only; updated after the seven-day correction period.';
+COMMENT ON COLUMN public.recurrence_series.deferred_count IS 'Finalized deferred executions only; updated after the seven-day correction period.';
+COMMENT ON COLUMN public.tasks.recurrence_series_id IS 'Execution Task → owning Recurrence Series. NULL for one-shot Tasks.';
+COMMENT ON COLUMN public.tasks.recurrence_finalize_at IS 'End of the seven-day correction period for a completed/deferred recurring execution.';
+COMMENT ON TABLE public.recurrence_series_availability IS 'Template availability windows applied to each new recurring execution Task.';
+COMMENT ON TABLE public.recurrence_series_preconditions IS 'Template preconditions materialized onto each new recurring execution Task.';
+COMMENT ON TABLE public.recurrence_series_prerequisites IS 'Template prerequisites materialized onto each new recurring execution Task.';
+"""
+
+MIGRATION_2_3_0_SQL = """
+ALTER TABLE public.tasks ADD COLUMN deadline_date date;
+ALTER TABLE public.tasks ADD COLUMN deadline_time time without time zone;
+ALTER TABLE public.projects ADD COLUMN deadline_date date;
+ALTER TABLE public.projects ADD COLUMN deadline_time time without time zone;
+
+ALTER TABLE public.tasks ADD CONSTRAINT valid_task_deadline
+    CHECK (((deadline_date IS NOT NULL) OR (deadline_time IS NULL)));
+ALTER TABLE public.tasks ADD CONSTRAINT tasks_deadline_not_recurring
+    CHECK (((deadline_date IS NULL) OR (recurrence_series_id IS NULL)));
+ALTER TABLE public.projects ADD CONSTRAINT valid_project_deadline
+    CHECK (((deadline_date IS NOT NULL) OR (deadline_time IS NULL)));
+
+CREATE INDEX idx_tasks_deadline ON public.tasks USING btree (deadline_date)
+    WHERE (deadline_date IS NOT NULL);
+CREATE INDEX idx_projects_deadline ON public.projects USING btree (deadline_date)
+    WHERE (deadline_date IS NOT NULL);
+
+COMMENT ON COLUMN public.tasks.deadline_date IS 'Optional declared completion target date for a non-recurring Task. Informational only: it never changes Status, scheduling, availability, or recurrence. NULL on recurring executions.';
+COMMENT ON COLUMN public.tasks.deadline_time IS 'Optional local wall-clock time for the Task Deadline. NULL preserves a date-only Deadline.';
+COMMENT ON COLUMN public.projects.deadline_date IS 'Optional declared resolution target date for a Project. Informational only: it never resolves, shelves, or otherwise transitions the Project.';
+COMMENT ON COLUMN public.projects.deadline_time IS 'Optional local wall-clock time for the Project Deadline. NULL preserves a date-only Deadline.';
+"""
+
+MIGRATION_2_4_0_SQL = """
+ALTER TABLE public.recurrence_series ADD COLUMN template_deadline_offset_days integer;
+ALTER TABLE public.recurrence_series ADD COLUMN template_deadline_time time without time zone;
+
+ALTER TABLE public.recurrence_series ADD CONSTRAINT recurrence_series_deadline_time
+    CHECK (((template_deadline_time IS NULL) OR (template_deadline_offset_days IS NOT NULL)));
+
+-- The 2.3.0 migration forbade Deadlines on recurring Tasks. Recurring Deadlines
+-- are now part of the Series template, so the restriction is retired.
+ALTER TABLE public.tasks DROP CONSTRAINT IF EXISTS tasks_deadline_not_recurring;
+
+-- Defensive backfill: carry any Deadline already present on the current
+-- execution into the Series template. Under 2.3.0 this is normally empty
+-- because the dropped constraint prohibited it, but a manually-adjusted
+-- database still upgrades cleanly.
+UPDATE public.recurrence_series s
+   SET template_deadline_offset_days = (t.deadline_date - t.scheduled_start::date),
+       template_deadline_time = t.deadline_time
+  FROM public.tasks t
+ WHERE s.current_task_id = t.id
+   AND t.deadline_date IS NOT NULL
+   AND t.scheduled_start IS NOT NULL;
+
+COMMENT ON COLUMN public.tasks.deadline_date IS 'Optional declared completion target date. Informational only: it never changes Status, scheduling, availability, or recurrence. On a recurring execution this absolute date is materialized from the Series Deadline template.';
+COMMENT ON COLUMN public.recurrence_series.template_deadline_offset_days IS 'Deadline template offset in calendar days from each execution occurrence date. NULL means the Series has no Deadline.';
+COMMENT ON COLUMN public.recurrence_series.template_deadline_time IS 'Optional local wall-clock Deadline time applied to each generated execution. NULL preserves a date-only Deadline.';
+"""
+
+def migrate_schema(cur: Any, existing_tables: set[str]) -> bool:
+    """Apply any supported migration in the caller's transaction.
+
+    The chain is 2.0.0 → 2.1.0 (temporal availability) → 2.2.0 (Recurrence
+    Series) → 2.3.0 (Task/Project Deadlines) → 2.4.0 (recurring Deadlines in
+    the Series template). Existing rows, notes, dependencies, deadlines, and the
+    append-only event ledger are preserved. Returns True when at least one
+    migration ran.
     """
-    if "task_availability_windows" in existing_tables: return False
-    if set(existing_tables) != set(EFOS_TABLES_V2_0): return False
+    existing = set(existing_tables)
     cur.execute("SELECT value FROM public.schema_meta WHERE key = 'schema_version'")
     row = cur.fetchone()
-    if not row or row[0] != SCHEMA_VERSION_V2_0: return False
-    cur.execute(MIGRATION_2_1_0_SQL)
-    cur.execute("UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'", (SCHEMA_VERSION,))
-    return True
+    version = row[0] if row else None
+    if version is None:
+        if existing == set(EFOS_TABLES_V2_0): version = SCHEMA_VERSION_V2_0
+        elif existing == set(EFOS_TABLES_V2_1): version = SCHEMA_VERSION_V2_1
+        elif existing == set(EFOS_TABLES_V2_2): version = SCHEMA_VERSION_V2_2
+        elif existing == set(EFOS_TABLES): return False
+        else: return False
+    applied = False
+    if version == SCHEMA_VERSION_V2_0 and existing == set(EFOS_TABLES_V2_0):
+        cur.execute(MIGRATION_2_1_0_SQL)
+        cur.execute(
+            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
+            (SCHEMA_VERSION_V2_1,),
+        )
+        existing = set(EFOS_TABLES_V2_1)
+        version = SCHEMA_VERSION_V2_1
+        applied = True
+    if version == SCHEMA_VERSION_V2_1 and existing == set(EFOS_TABLES_V2_1):
+        cur.execute(MIGRATION_2_2_0_SQL)
+        cur.execute(
+            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
+            (SCHEMA_VERSION_V2_2,),
+        )
+        existing = set(EFOS_TABLES_V2_2)
+        version = SCHEMA_VERSION_V2_2
+        applied = True
+    if version == SCHEMA_VERSION_V2_2 and existing == set(EFOS_TABLES_V2_2):
+        cur.execute(MIGRATION_2_3_0_SQL)
+        cur.execute(
+            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
+            (SCHEMA_VERSION_V2_3,),
+        )
+        existing = set(EFOS_TABLES_V2_3)
+        version = SCHEMA_VERSION_V2_3
+        applied = True
+    if version == SCHEMA_VERSION_V2_3 and existing == set(EFOS_TABLES_V2_3):
+        cur.execute(MIGRATION_2_4_0_SQL)
+        cur.execute(
+            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
+            (SCHEMA_VERSION,),
+        )
+        applied = True
+    return applied
 
 _FORBIDDEN_SQL = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|call|do|"
@@ -252,7 +582,7 @@ def provision_database(admin: DbProfile, target: DbProfile) -> None:
     ensure_database(None, admin_profile=admin, target_profile=target)
 
 def _migrate_existing_schema(profile: DbProfile, target: DbProfile) -> bool:
-    """Run the additive 2.0.0 → 2.1.0 migration on an existing database."""
+    """Run the supported row-preserving migration chain on an existing database."""
     conn = psycopg2.connect(profile.dsn(database=target.database))
     try:
         conn.autocommit = False
@@ -265,10 +595,10 @@ def _migrate_existing_schema(profile: DbProfile, target: DbProfile) -> bool:
                  WHERE table_schema = 'public'
                    AND table_name = ANY(%s)
                 """,
-                (sorted(EFOS_TABLES),),
+                (sorted(EFOS_TABLES | {"task_recurrence_rules"}),),
             )
             existing = {row[0] for row in cur.fetchall()}
-            migrated = migrate_v2_0_to_v2_1(cur, existing)
+            migrated = migrate_schema(cur, existing)
         conn.commit()
         return migrated
     except Exception:
@@ -317,15 +647,39 @@ def ensure_database(
                      WHERE table_schema = 'public'
                        AND table_name = ANY(%s)
                     """,
-                    (sorted(EFOS_TABLES),),
+                    (sorted(EFOS_TABLES | {"task_recurrence_rules"}),),
                 )
                 existing = {row[0] for row in cur.fetchall()}
-            if existing == EFOS_TABLES:
+                version: str | None = None
+                if existing:
+                    try:
+                        cur.execute(
+                            "SELECT value FROM public.schema_meta "
+                            "WHERE key = 'schema_version'"
+                        )
+                        meta = cur.fetchone()
+                        version = meta[0] if meta else None
+                    except psycopg2.Error:
+                        # A missing/opaque schema_meta must fall through to the
+                        # discrepancy report, never an automatic migration.
+                        probe.rollback()
+                        version = None
+            if existing == EFOS_TABLES and version == SCHEMA_VERSION:
                 with probe.cursor() as cur: verify_schema(cur)
                 probe.close()
                 return
-            if existing == EFOS_TABLES_V2_0:
-                # An additive upgrade is safe and preserves every row. Try the
+            migratable = (
+                # 2.0.0 and 2.1.0 table sets are unambiguous, so a missing
+                # schema_meta row still migrates; 2.2.0, 2.3.0, and 2.4.0 share
+                # an identical table set, so those upgrades require an explicit
+                # predecessor marker.
+                (existing == EFOS_TABLES_V2_0 and version in (None, SCHEMA_VERSION_V2_0))
+                or (existing == EFOS_TABLES_V2_1 and version in (None, SCHEMA_VERSION_V2_1))
+                or (existing == EFOS_TABLES_V2_2 and version == SCHEMA_VERSION_V2_2)
+                or (existing == EFOS_TABLES_V2_3 and version == SCHEMA_VERSION_V2_3)
+            )
+            if migratable:
+                # A row-preserving upgrade is safe. Try the
                 # runtime role first; fall back to the administrative role when
                 # the runtime role is intentionally low-privilege.
                 probe.close()
@@ -348,14 +702,15 @@ def ensure_database(
                         break
                 if not migrated:
                     raise SchemaValidationError(
-                        "The target database uses EFOS schema 2.0.0 and must be "
-                        "migrated to 2.1.0 before startup. The additive migration "
-                        "adds public.task_availability_windows without dropping or "
-                        "recreating any table. Provide administrative credentials "
-                        "or apply the migration manually, then relaunch.",
+                        "The target database uses an older EFOS schema and must be "
+                        f"migrated to {SCHEMA_VERSION} before startup. The row-preserving "
+                        "migration keeps Tasks, Projects, notes, dependencies, "
+                        "recurrence configuration, deadlines, and the event ledger. "
+                        "Provide administrative credentials or apply the migration "
+                        "manually, then relaunch.",
                         [
-                            "Missing table: public.task_availability_windows",
-                            f"Schema version: 2.0.0 (expected {SCHEMA_VERSION})",
+                            f"Schema version: {version or 'older'} "
+                            f"(expected {SCHEMA_VERSION})",
                             f"Migration error: {last_error or 'not permitted'}",
                         ],
                     )
@@ -433,21 +788,25 @@ def ensure_database(
                  WHERE table_schema = 'public'
                    AND table_name = ANY(%s)
                 """,
-                (sorted(EFOS_TABLES),),
+                (sorted(EFOS_TABLES | {"task_recurrence_rules"}),),
             )
             existing = {row[0] for row in cur.fetchall()}
-            if existing and existing != EFOS_TABLES:
-                missing = sorted(EFOS_TABLES - existing)
-                raise SchemaValidationError(
-                    "The target database contains a partial EFOS schema. Startup was "
-                    "aborted and the database was not modified. Restore a clean "
-                    "database or remove the partial EFOS objects, then relaunch.",
-                    [f"Missing table: public.{name}" for name in missing],
-                )
             if not existing:
                 ddl = schema_sql_text()
                 cur.execute(ddl)
                 log.info("Initialized EFOS schema in %s", target.display)
+            else:
+                migrated = migrate_schema(cur, existing)
+                if not migrated and existing != EFOS_TABLES:
+                    missing = sorted(EFOS_TABLES - existing)
+                    raise SchemaValidationError(
+                        "The target database contains a partial EFOS schema. Startup was "
+                        "aborted and the database was not modified. Restore a clean "
+                        "database or remove the partial EFOS objects, then relaunch.",
+                        [f"Missing table: public.{name}" for name in missing],
+                    )
+                if migrated:
+                    log.info("Migrated EFOS schema in %s to %s", target.display, SCHEMA_VERSION)
             verify_schema(cur)
         conn.commit()
     except SchemaValidationError:

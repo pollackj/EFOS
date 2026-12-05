@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -60,13 +60,29 @@ def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
             _clear_layout(child)
 
 def item_tone(item: CalendarItem) -> str:
+    if item.kind == "deadline":
+        # Deadlines use the Google Calendar all-day convention: a red marker at
+        # the top of the date, never a timed block.
+        return c("red")
     if item.kind == "external":
         return c("teal")
     return state_color(item.state) if item.state else c("task")
 
+def item_time_text(item: CalendarItem) -> str:
+    """Only a Deadline that actually carries a time displays one."""
+    return f"{item.start:%H:%M}" if item.has_time else ""
+
+def item_text(item: CalendarItem) -> str:
+    """One label shared by every calendar presentation of an item."""
+    if item.kind == "deadline":
+        clock = item_time_text(item)
+        prefix = f"{clock} · " if clock else ""
+        return f"Deadline · {prefix}{item.title}"
+    return item.title
+
 def item_fill(item: CalendarItem) -> QColor:
     color = QColor(item_tone(item))
-    color.setAlpha(52 if item.kind == "external" else 66)
+    color.setAlpha(52 if item.kind in ("external", "deadline") else 66)
     return color
 
 def _elide(painter: QPainter, text: str, width: float) -> str:
@@ -74,7 +90,7 @@ def _elide(painter: QPainter, text: str, width: float) -> str:
     return metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(10.0, width))
 
 class _ItemCanvas(QWidget):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -89,8 +105,15 @@ class _ItemCanvas(QWidget):
         point = event.position()
         for rect, item in reversed(self._hits):
             if rect.contains(point):
-                if item.kind == "task":
-                    self.open_requested.emit(item.id)
+                target = item.target
+                if target is None and item.kind == "task":
+                    # Defensive fallback for callers that build a CalendarItem
+                    # without an explicit target.
+                    from ..models import NodeKind, NodeRef
+
+                    target = NodeRef(NodeKind.TASK, item.id)
+                if target is not None:
+                    self.open_requested.emit(target)
                 event.accept()
                 return
         super().mouseDoubleClickEvent(event)
@@ -191,7 +214,7 @@ def _overlap_layout(
     return [(item, column, total) for item, column in assigned]
 
 class DayView(QWidget):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -227,13 +250,24 @@ class DayView(QWidget):
             empty.setStyleSheet(f"color: {c('faint')}; font-size: {fs(10)}px;")
             self.allday_layout.addWidget(empty)
         for item in around:
-            chip = QLabel(item.title)
-            chip.setToolTip(f"{item.title} · external calendar")
+            chip = QLabel(item_text(item))
+            chip.setToolTip(
+                "Deadline · all-day marker"
+                if item.kind == "deadline"
+                else f"{item.title} · external calendar"
+            )
             chip.setStyleSheet(
-                f"background: {rgba(item_tone(item), 0.18)}; color: {c('text')}; "
+                f"background: {rgba(item_tone(item), 0.18)}; color: "
+                f"{c('red') if item.kind == 'deadline' else c('text')}; "
                 f"border: 1px solid {rgba(item_tone(item), 0.45)}; border-radius: 6px; "
                 f"padding: 2px 8px; font-size: {fs(10)}px;"
             )
+            target = item.target
+            if target is not None:
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.mouseDoubleClickEvent = (  # type: ignore[method-assign]
+                    lambda event, ref=target: self._activate(event, ref)
+                )
             self.allday_layout.addWidget(chip)
         self.allday_layout.addStretch(1)
         self.canvas.set_items(day, items)
@@ -244,8 +278,12 @@ class DayView(QWidget):
             ),
         )
 
+    def _activate(self, event, ref) -> None:  # type: ignore[no-untyped-def]
+        self.open_requested.emit(ref)
+        event.accept()
+
 class WeekAllDayCanvas(_ItemCanvas):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -305,11 +343,11 @@ class WeekAllDayCanvas(_ItemCanvas):
             painter.setBrush(item_fill(item))
             painter.drawRoundedRect(rect, 5, 5)
             painter.setFont(QFont("Segoe UI", fs(8), QFont.Weight.DemiBold))
-            painter.setPen(QColor(c("text")))
+            painter.setPen(QColor(c("red") if item.kind == "deadline" else c("text")))
             painter.drawText(
                 rect.adjusted(6, 1, -4, -1),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                _elide(painter, item.title, rect.width() - 12),
+                _elide(painter, item_text(item), rect.width() - 12),
             )
             self._register(rect, item)
 
@@ -399,7 +437,7 @@ class WeekCanvas(_ItemCanvas):
                 self._register(rect, item)
 
 class WeekView(QWidget):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -446,7 +484,7 @@ class WeekView(QWidget):
         )
 
 class MonthCell(QFrame):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -488,24 +526,32 @@ class MonthCell(QFrame):
         for item in visible:
             row = QLabel()
             external = item.kind == "external"
-            prefix = "" if item.all_day else item.start.strftime("%H:%M ") 
+            deadline = item.kind == "deadline"
+            prefix = ""
+            if deadline and item.has_time: prefix = f"{item.start:%H:%M} "
+            elif not item.all_day: prefix = item.start.strftime("%H:%M ")
             row.setText(f"{prefix}{item.title}")
             row.setToolTip(
-                f"{item.title}\n{fmt_datetime(item.start)} → {fmt_datetime(item.end)}"
+                "Deadline · all-day red marker"
+                if deadline
+                else f"{item.title}\n{fmt_datetime(item.start)} → {fmt_datetime(item.end)}"
             )
             row.setStyleSheet(
-                f"color: {c('text_soft') if external else c('text')}; font-size: {fs(9)}px; "
+                f"color: {c('red') if deadline else (c('text_soft') if external else c('text'))}; "
+                f"font-size: {fs(9)}px; "
                 f"background: {rgba(item_tone(item), 0.12)}; border-radius: 4px; "
                 f"border-left: 2px solid {item_tone(item)}; padding: 1px 3px;"
             )
+            target = item.target
             row.setCursor(
                 Qt.CursorShape.PointingHandCursor
-                if not external
+                if target is not None
                 else Qt.CursorShape.ArrowCursor
             )
-            row.mouseDoubleClickEvent = (  # type: ignore[method-assign]
-                lambda event, item_id=item.id, external=external: self._activate(event, item_id, external)
-            )
+            if target is not None:
+                row.mouseDoubleClickEvent = (  # type: ignore[method-assign]
+                    lambda event, ref=target: self._activate(event, ref)
+                )
             self.layout_box.addWidget(row)
         hidden = len(items) - len(visible)
         if hidden > 0:
@@ -514,13 +560,12 @@ class MonthCell(QFrame):
             self.layout_box.addWidget(more)
         self.layout_box.addStretch(1)
 
-    def _activate(self, event, item_id: str, external: bool) -> None:  # type: ignore[no-untyped-def]
-        if not external:
-            self.open_requested.emit(item_id)
+    def _activate(self, event, ref) -> None:  # type: ignore[no-untyped-def]
+        self.open_requested.emit(ref)
         event.accept()
 
 class MonthView(QWidget):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -564,7 +609,7 @@ class MonthView(QWidget):
             self.cells[index].set_day(day, day_items, in_month=day.month == anchor.month, is_today=day == today)
 
 class ScheduleView(QWidget):
-    open_requested = pyqtSignal(str)
+    open_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -582,7 +627,7 @@ class ScheduleView(QWidget):
     def set_data(self, anchor: datetime, items: list[CalendarItem]) -> None:
         _clear_layout(self.content)
         if not items:
-            empty = QLabel("No scheduled records in this range. Sync Google Calendar or schedule a task.")
+            empty = QLabel("No records in this range. Sync Google Calendar, schedule a task, or set a deadline.")
             empty.setProperty("role", "muted")
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -604,17 +649,17 @@ class ScheduleView(QWidget):
                 row = QFrame()
                 row.setCursor(
                     Qt.CursorShape.PointingHandCursor
-                    if item.kind == "task"
+                    if item.target is not None
                     else Qt.CursorShape.ArrowCursor
                 )
                 row_layout = QHBoxLayout(row)
                 row_layout.setContentsMargins(4, 6, 4, 6)
                 row_layout.setSpacing(10)
-                when = QLabel(
-                    "all-day"
-                    if item.all_day
-                    else f"{item.start.strftime('%H:%M')} – {item.end.strftime('%H:%M')}"
-                )
+                if item.all_day:
+                    when_text = item_time_text(item) or "all-day"
+                else:
+                    when_text = f"{item.start.strftime('%H:%M')} – {item.end.strftime('%H:%M')}"
+                when = QLabel(when_text)
                 when.setFixedWidth(96)
                 when.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
                 row_layout.addWidget(when)
@@ -626,29 +671,39 @@ class ScheduleView(QWidget):
                 text.setSpacing(0)
                 title = QLabel(item.title)
                 title.setStyleSheet(
-                    f"color: {c('text')}; font-size: {fs(11)}px; font-weight: 600;"
+                    f"color: {c('red') if item.kind == 'deadline' else c('text')}; "
+                    f"font-size: {fs(11)}px; font-weight: 600;"
                 )
                 text.addWidget(title)
                 detail = QLabel(
                     "Google Calendar · read-only"
                     if item.kind == "external"
-                    else f"EFOS task · {item.state}"
+                    else (
+                        f"EFOS {item.detail.lower()} · {item.state}"
+                        if item.kind == "deadline"
+                        else f"EFOS task · {item.state}"
+                    )
                 )
                 detail.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
                 text.addWidget(detail)
                 row_layout.addLayout(text, 1)
-                row_layout.addWidget(
-                    Badge("GOOGLE" if item.kind == "external" else "EFOS", "accent" if item.kind == "external" else "active")
-                )
-                if item.kind == "task":
+                if item.kind == "deadline":
+                    badge_text, badge_tone = "DEADLINE", "red"
+                elif item.kind == "external":
+                    badge_text, badge_tone = "GOOGLE", "accent"
+                else:
+                    badge_text, badge_tone = "EFOS", "active"
+                row_layout.addWidget(Badge(badge_text, badge_tone))
+                target = item.target
+                if target is not None:
                     row.mouseDoubleClickEvent = (  # type: ignore[method-assign]
-                        lambda event, item_id=item.id: self._activate(event, item_id)
+                        lambda event, ref=target: self._activate(event, ref)
                     )
                 self.content.addWidget(row)
         self.content.addStretch(1)
 
-    def _activate(self, event, item_id: str) -> None:  # type: ignore[no-untyped-def]
-        self.open_requested.emit(item_id)
+    def _activate(self, event, ref) -> None:  # type: ignore[no-untyped-def]
+        self.open_requested.emit(ref)
         event.accept()
 
 class CalendarPage(QWidget):
@@ -691,9 +746,7 @@ class CalendarPage(QWidget):
         self.next_button.clicked.connect(lambda: self._navigate(1))
         toolbar.addWidget(self.next_button)
         self.range_label = QLabel("")
-        self.range_label.setStyleSheet(
-            f"color: {c('text')}; font-size: {fs(15)}px; font-weight: 650; padding: 0 8px;"
-        )
+        self.range_label.setStyleSheet(f"color: {c('text')}; font-size: {fs(15)}px; font-weight: 650; padding: 0 8px;")
         toolbar.addWidget(self.range_label)
         toolbar.addStretch(1)
         self.view_switch = SegmentedControl(list(VIEWS))
@@ -712,6 +765,9 @@ class CalendarPage(QWidget):
 
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
+        self.warning.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.warning.setCursor(Qt.CursorShape.IBeamCursor)
+
         self.warning.setStyleSheet(
             f"color: {c('amber')}; background: {rgba('amber', 0.08)}; "
             f"border: 1px solid {rgba('amber', 0.24)}; border-radius: 8px; "
@@ -726,7 +782,7 @@ class CalendarPage(QWidget):
         self.month_view = MonthView()
         self.schedule_view = ScheduleView()
         for widget in (self.day_view, self.week_view, self.month_view, self.schedule_view):
-            widget.open_requested.connect(self._open_task)
+            widget.open_requested.connect(self._open_ref)
             self.stack.addWidget(widget)
         root.addWidget(self.stack, 1)
         self._refresh_sync_state()
@@ -857,18 +913,14 @@ class CalendarPage(QWidget):
     def _refresh_sync_state(self) -> None:
         try:
             self.sync_state = self.service.calendar_sync_state()
-        except EFOSError:
-            self.sync_state = SyncState()
+        except EFOSError: self.sync_state = SyncState()
         state = self.sync_state
-        if state.status == "ok" and state.last_sync_at is not None:
-            # Completed sync: show the freshly persisted timestamp, never a
-            # placeholder "now" that hides a missing sync.
+        if state.status == "ok" and state.last_sync_at is not None and state.connected:
             stamp = state.last_sync_at.strftime("%b %d, %H:%M")
             self._set_banner(f"Google Calendar synchronized · {stamp}", "ok")
         else:
-            self._set_banner(
-                state.warning or "Google Calendar is not connected", "warn"
-            )
+            tone = "error" if state.status == "stale" else "warn"
+            self._set_banner(state.warning or "Google Calendar is not connected", tone)
         self.connect_button.setEnabled(bool(self.service.config.google_enabled))
         self.sync_button.setEnabled(state.connected)
         if not self.service.config.google_enabled:
@@ -878,8 +930,7 @@ class CalendarPage(QWidget):
             )
 
     def sync_now(self, *, force_full: bool = False) -> None:
-        if self._sync_worker is not None:
-            return
+        if self._sync_worker is not None: return
         if not self.service.config.google_enabled and not self.sync_state.connected:
             message = "Google OAuth credentials are not configured."
             self.toast_requested.emit(message, "error")
@@ -940,11 +991,30 @@ class CalendarPage(QWidget):
             "warn",
         )
         self._connect_worker = CalendarConnectWorker(self.service, self)
+        self._connect_worker.auth_url_ready.connect(self._open_oauth_url)
         self._connect_worker.state_ready.connect(self._connect_ready)
         self._connect_worker.failed.connect(self._connect_failed)
         self._connect_worker.finished.connect(self._connect_finished)
         self._connect_worker.start()
         self._connect_watchdog.start(OAUTH_UI_TIMEOUT_MS)
+
+    def _open_oauth_url(self, url: str) -> None:
+        QGuiApplication.clipboard().setText(url)
+        if QDesktopServices.openUrl(QUrl(url)): return
+        if sys.platform == "win32":
+            import subprocess
+            import winreg
+            for browser in ("chrome.exe", "msedge.exe", "firefox.exe"):
+                try:
+                    with winreg.OpenKey(
+                        winreg.HKEY_LOCAL_MACHINE,
+                        rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{browser}",
+                    ) as key:
+                        exe_path, _ = winreg.QueryValueEx(key, "")
+                        if exe_path:
+                            subprocess.Popen([exe_path, url])
+                            return
+                except OSError: continue
 
     def _connect_timed_out(self) -> None:
         if self._connect_worker is None:
@@ -983,10 +1053,16 @@ class CalendarPage(QWidget):
             f"Google Calendar connection failed — {message}", "error"
         )
 
+    def _open_ref(self, ref) -> None:  # type: ignore[no-untyped-def]
+        # Double-clicking a Task Deadline or a Project Deadline follows the
+        # existing Dashboard → Manage navigation and Inspector selection.
+        self.open_node.emit(ref)
+
     def _open_task(self, task_id: str) -> None:
+        """Backward-compatible Task-only entry point."""
         from ..models import NodeKind, NodeRef
 
-        self.open_node.emit(NodeRef(NodeKind.TASK, task_id))
+        self._open_ref(NodeRef(NodeKind.TASK, task_id))
 
     def shutdown(self) -> None:
         self._connect_watchdog.stop()

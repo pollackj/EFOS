@@ -29,6 +29,8 @@ from .widgets import (
     Divider,
     IconButton,
     InspectorSplitter,
+    NewEntityButton,
+    PANE_GUTTER,
     SectionLabel,
     page_margins,
     toolbar_row,
@@ -67,6 +69,7 @@ class Composer(QPlainTextEdit):
 
 class ChatPage(QWidget):
     toast_requested = pyqtSignal(str, str)
+    create_requested = pyqtSignal(object)
 
     def __init__(self, service: EFOSService, parent: QWidget | None = None):
         super().__init__(parent)
@@ -90,10 +93,36 @@ class ChatPage(QWidget):
         page_margins(root)
         root.setSpacing(12)
 
-        self.toolbar, toolbar_layout = toolbar_row()
-        toolbar_layout.addLayout(self._thread_bar(), 1)
-        root.addWidget(self.toolbar)
+        self._syncing_toolbar = False
+        self.toolbar, self.toolbar_layout = toolbar_row()
+        self.toolbar_layout.setSpacing(0)
 
+        # Left toolbar zone: aligns strictly with the left chat card
+        self.left_toolbar = QWidget()
+        left_tb_layout = QHBoxLayout(self.left_toolbar)
+        left_tb_layout.setContentsMargins(0, 0, 0, 0)
+        left_tb_layout.addLayout(self._thread_bar(), 1)
+        self.toolbar_layout.addWidget(self.left_toolbar, 1)
+
+        # Center gutter matching the splitter handle width
+        self.toolbar_gutter = QWidget()
+        self.toolbar_gutter.setFixedWidth(PANE_GUTTER)
+        self.toolbar_layout.addWidget(self.toolbar_gutter)
+
+        # Right toolbar zone: sits directly above the Query pane
+        self.right_toolbar = QWidget()
+        right_tb_layout = QHBoxLayout(self.right_toolbar)
+        right_tb_layout.setContentsMargins(0, 0, 0, 0)
+        right_tb_layout.setSpacing(8)
+
+        self.new_button = NewEntityButton()
+        self.new_button.create_requested.connect(self.create_requested)
+        right_tb_layout.addWidget(self.new_button)
+        right_tb_layout.addStretch(1)
+        self.toolbar_layout.addWidget(self.right_toolbar)
+
+        root.addWidget(self.toolbar)
+        
         splitter = InspectorSplitter()
         splitter.addWidget(self._chat_card())
         splitter.addWidget(self._launchpad())
@@ -101,6 +130,7 @@ class ChatPage(QWidget):
         splitter.setStretchFactor(0, 1)
         root.addWidget(splitter, 1)
         self.splitter = splitter
+        splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
 
     # ------------------------------------------------------------- chat card
     def _chat_card(self) -> QWidget:
@@ -261,12 +291,27 @@ class ChatPage(QWidget):
         self.launch_scroll.setWidget(host)
         return panel
 
-    # --------------------------------------------------------------- lifecycle
+    def _sync_toolbar_geometry(self) -> None:
+        if self._syncing_toolbar or not hasattr(self, "right_toolbar") or not hasattr(self, "splitter"): return
+        self._syncing_toolbar = True
+        try:
+            self.toolbar_gutter.setFixedWidth(max(0, self.splitter.handleWidth()))
+            sizes = self.splitter.sizes()
+            width = int(sizes[1]) if len(sizes) >= 2 and sizes[1] > 0 else int(self.splitter.pane_width() or 360)
+            self.right_toolbar.setFixedWidth(width)
+        finally: self._syncing_toolbar = False
+
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         # Startup landing on Assistant (or returning to the page) must open the
         # conversation pinned to its newest message.
         self._schedule_scroll_to_bottom()
+        QTimer.singleShot(0, self._sync_toolbar_geometry)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._sync_user_bubble_widths()
+        self._sync_toolbar_geometry()
 
     def refresh(self, view: WorkspaceView) -> None:
         self.view = view

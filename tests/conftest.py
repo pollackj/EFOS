@@ -23,7 +23,11 @@ TRUNCATE_SQL = """
 TRUNCATE public.assistant_messages, public.assistant_threads,
          public.custom_queries, public.calendar_events, public.calendar_accounts,
          public.task_notes, public.project_notes, public.condition_notes,
-         public.notes, public.task_recurrence_rules,
+         public.notes, public.task_availability_windows,
+         public.recurrence_series_availability,
+         public.recurrence_series_preconditions,
+         public.recurrence_series_prerequisites,
+         public.recurrence_series,
          public.task_preconditions, public.project_preconditions,
          public.task_prerequisites, public.project_prerequisites,
          public.tasks, public.projects, public.conditions, public.events

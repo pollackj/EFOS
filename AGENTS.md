@@ -17,7 +17,8 @@
   - Always use `GreenCheckBox` from `widgets.py` (crisp green-outlined checkmark) for checkboxes rather than solid-fill `QCheckBox` indicators.
   - When styling custom `QPushButton` subclasses directly via `self.setStyleSheet(...)`, target the subclass name (e.g., `HelpButton { ... }`) rather than `QPushButton`.
   - Reuse shared UI primitives (`SectionLabel`, `Divider`, `Badge`, `MetricCard`, `ClickableRow`, `ElidedLabel`, `GreenCheckBox`, existing layout spacing) so new panels match the Inspector and main window.
-  - Keep `InspectorPanel` focused on core header/actions, top metadata (`Status`, `Availability`, `Schedule`, `Recurrence`, `Requirements`, `Created`), `DEPENDENCIES`, and `NOTE`; temporal editors (`Schedule`, `Availability`, `Recurrence`) belong in the contextual slide-out temporal drawer rather than bloated inline form sections.
+  - Keep `InspectorPanel` focused on core header/actions, top metadata (`Status`, `Availability`, `Schedule`, `Deadline`, `Recurrence`, `Requirements`, `Created`), `DEPENDENCIES`, and `NOTE`; temporal editors (`Schedule`, `Availability`, `Recurrence`, `Deadline`) belong in the contextual slide-out temporal drawer rather than bloated inline form sections.
+  - Workspace membership is state-based: Dashboard (Manage + Flow) owns Ready/Blocked Tasks and Active/Stalled Projects; Registry owns Completed/Deferred Tasks and Resolved/Shelved Projects; Conditions stay visible in both. Manage and Flow share one Linked Inspector selection (with an Unlink/Link control) while Registry selection stays independent.
 
 - **Graph Layout (`efos_app/ui/graph.py`):**
   - Connected chains flow left-to-right (upstream Tasks/Conditions on the left, downstream Projects on the right), sorted alphabetically by Project with upstream dependencies clustered and vertically centered beside their target.
