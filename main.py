@@ -30,10 +30,8 @@ from efos_app.config import (
     load_ui_state,
     save_ui_state,
 )
-from efos_app.db import Database
 from efos_app.errors import (
     DatabaseConnectionError,
-    EFOSError,
     ProvisioningRequiredError,
     SchemaValidationError,
 )

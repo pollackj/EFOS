@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..errors import EFOSError
-from ..formatting import deadline_span, fmt_date, fmt_datetime, fmt_relative, recurrence_span, schedule_span, truncate
+from ..formatting import deadline_span, fmt_date, fmt_datetime, schedule_span, truncate
 from ..logic import availability_state_text, availability_summary, condition_truth_label, gate_summary
 from ..models import NodeKind, NodeRef, ProjectState, Task, TaskState
 from ..service import EFOSService, WorkspaceView

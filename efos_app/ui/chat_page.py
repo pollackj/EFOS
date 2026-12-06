@@ -1,6 +1,5 @@
 """RAG Assistant: two-pane conversation and query launchpad with a shared shell."""
 from __future__ import annotations
-from datetime import datetime
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import (
@@ -23,7 +22,7 @@ from ..rag_service import PRIORITY_PROMPT, ChatAnswer, RagPipeline
 from ..service import EFOSService, WorkspaceView
 from .dialogs import CustomQueryDialog, confirm_dialog
 from .icons import icon
-from .theme import c, fs, rgba
+from .theme import c, fs
 from .widgets import (
     Badge,
     Divider,
@@ -308,11 +307,6 @@ class ChatPage(QWidget):
         self._schedule_scroll_to_bottom()
         QTimer.singleShot(0, self._sync_toolbar_geometry)
 
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
-        super().resizeEvent(event)
-        self._sync_user_bubble_widths()
-        self._sync_toolbar_geometry()
-
     def refresh(self, view: WorkspaceView) -> None:
         self.view = view
         self._refresh_threads()
@@ -557,6 +551,7 @@ class ChatPage(QWidget):
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._sync_user_bubble_widths()
+        self._sync_toolbar_geometry()
 
     def _sync_user_bubble_widths(self) -> None:
         stream_w = self.stream_scroll.viewport().width()

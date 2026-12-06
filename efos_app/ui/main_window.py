@@ -43,7 +43,7 @@ from .theme import (
     set_font_scale,
     set_theme_value as apply_theme_value,
 )
-from .widgets import Badge, BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toast
+from .widgets import BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toast
 
 PAGE_META = [
     ("OVERVIEW", "Workspace snapshot", "Your current endeavors at a glance"),

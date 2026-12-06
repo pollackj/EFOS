@@ -9,7 +9,6 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable
 from uuid import UUID, uuid4
-import psycopg2
 from psycopg2 import errors as pg_errors
 from psycopg2.extras import Json
 from .db import Database
