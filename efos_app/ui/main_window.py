@@ -32,17 +32,8 @@ from .dialogs import CreateEntityDialog, ProjectResolutionDialog
 from .graph import LayoutStore
 from .icons import brand_pixmap, icon
 from .registry_page import RegistryPage
-from .theme import (
-    apply_theme,
-    c,
-    current_theme,
-    current_theme_value,
-    enable_native_title_bar,
-    fs,
-    migrate_persisted_appearance,
-    set_font_scale,
-    set_theme_value as apply_theme_value,
-)
+from .theme import (apply_theme, c, current_theme, current_theme_value, enable_native_title_bar, fs,
+                    migrate_persisted_appearance, set_font_scale, set_theme_value as apply_theme_value)
 from .widgets import BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toast
 
 PAGE_META = [
@@ -361,7 +352,7 @@ class MainWindow(QMainWindow):
         header.setObjectName("Header")
         header.setFixedHeight(max(84, fs(84)))
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(26, 8, 22, 8)
+        layout.setContentsMargins(26, 8, 24, 8)
         layout.setSpacing(12)
         titles = QVBoxLayout()
         titles.setSpacing(1)
@@ -412,9 +403,8 @@ class MainWindow(QMainWindow):
             f"color: {c('accent')}; font-size: {fs(8)}px; font-weight: 700; "
             "letter-spacing: 0.8px;"
         )
-        # The two right-hand labels live in their own row with explicit
-        # spacing, so they keep a clean gutter instead of touching or clipping
-        # as the window narrows.
+        # The two right-hand labels live in their own row with explicit spacing,
+        # so they keep a clean gutter instead of touching or clipping as the window narrows.
         guard.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         right_meta = QWidget()
         right_meta_layout = QHBoxLayout(right_meta)
@@ -631,10 +621,7 @@ class MainWindow(QMainWindow):
         except EFOSError as exc:
             self.show_toast(str(exc), "error")
             return
-        on_flow = (
-            self.stack.currentIndex() == 1
-            and self.dashboard.stack.currentIndex() == 1
-        )
+        on_flow = (self.stack.currentIndex() == 1 and self.dashboard.stack.currentIndex() == 1)
         self.refresh_all()
         ref = NodeRef(kind, new_id)
         if on_flow: self.dashboard.select_flow(ref)
@@ -685,16 +672,8 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None: apply_theme(app, value=value)
         if rebuild:
-            self._rebuild_interface(
-                index=index,
-                selected=selected,
-                manage_tab=manage_tab,
-                thread=thread,
-                calendar_mode=calendar_mode,
-                calendar_anchor=calendar_anchor,
-                flow_pending=flow_pending,
-                flow_state=flow_state,
-            )
+            self._rebuild_interface(index=index, selected=selected, manage_tab=manage_tab, thread=thread, calendar_mode=calendar_mode,
+                                    calendar_anchor=calendar_anchor, flow_pending=flow_pending, flow_state=flow_state)
         return True
 
     def change_font_scale(self, preset: str) -> bool:
@@ -715,16 +694,8 @@ class MainWindow(QMainWindow):
         self.ui_state = load_ui_state()
         app = QApplication.instance()
         if app is not None: apply_theme(app, value=self._theme_value, font_scale=self._font_scale)
-        self._rebuild_interface(
-            index=index,
-            selected=selected,
-            manage_tab=manage_tab,
-            thread=thread,
-            calendar_mode=calendar_mode,
-            calendar_anchor=calendar_anchor,
-            flow_pending=flow_pending,
-            flow_state=flow_state,
-        )
+        self._rebuild_interface(index=index, selected=selected, manage_tab=manage_tab, thread=thread, calendar_mode=calendar_mode,
+                                calendar_anchor=calendar_anchor, flow_pending=flow_pending, flow_state=flow_state)
         return True
 
     def _capture_flow_state(self) -> dict | None:
@@ -734,18 +705,8 @@ class MainWindow(QMainWindow):
         try: return dashboard.capture_flow_state()
         except Exception: return None
 
-    def _rebuild_interface(
-        self,
-        *,
-        index: int,
-        selected: NodeRef | None,
-        manage_tab: int,
-        thread: str | None,
-        calendar_mode: str,
-        calendar_anchor: datetime,
-        flow_pending: bool = True,
-        flow_state: dict | None = None,
-    ) -> None:
+    def _rebuild_interface(self, *, index: int, selected: NodeRef | None, manage_tab: int, thread: str | None, calendar_mode: str,
+                           calendar_anchor: datetime, flow_pending: bool = True, flow_state: dict | None = None) -> None:
         if flow_state is None: flow_state = self._capture_flow_state()
         previous_linked = (
             self.dashboard.linked_selection
@@ -773,11 +734,7 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         self.dashboard.set_linked_selection(previous_linked, adopt=False)
         if selected is not None and self.view is not None: self.dashboard.select_manage(selected)
-        if (
-            not previous_linked
-            and previous_flow is not None
-            and previous_flow != self.dashboard.flow_ref
-        ):
+        if (not previous_linked and previous_flow is not None and previous_flow != self.dashboard.flow_ref):
             # Restore the independent Flow selection without forcing the tab.
             self.dashboard.flow.select_ref(previous_flow)
         self.dashboard.stack.setCurrentIndex(manage_tab)
@@ -805,14 +762,8 @@ class MainWindow(QMainWindow):
         from .settings_dialog import SettingsDialog
 
         self._remember_inspector_width()
-        dialog = SettingsDialog(
-            theme_value=current_theme_value(),
-            font_scale=self._font_scale,
-            landing_view=self._landing_view,
-            flow_auto_layout=self._flow_auto_layout,
-            inspector_width=self._inspector_width,
-            parent=self,
-        )
+        dialog = SettingsDialog(theme_value=current_theme_value(), font_scale=self._font_scale, landing_view=self._landing_view,
+                                flow_auto_layout=self._flow_auto_layout, inspector_width=self._inspector_width, parent=self)
         dialog.theme_value_changed.connect(self._settings_theme_changed)
         dialog.font_scale_changed.connect(self._settings_font_scale_changed)
         dialog.landing_view_changed.connect(self._settings_landing_changed)

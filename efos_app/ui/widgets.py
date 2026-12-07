@@ -1,29 +1,9 @@
 """Reusable UI primitives with live dark/light palette support."""
 from __future__ import annotations
-from PyQt6.QtCore import (
-    QEasingCurve,
-    QPropertyAnimation,
-    QRectF,
-    QSize,
-    Qt,
-    QTimer,
-    pyqtProperty,
-    pyqtSignal,
-)
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPen
-from PyQt6.QtWidgets import (
-    QCheckBox,
-    QFrame,
-    QGraphicsOpacityEffect,
-    QHBoxLayout,
-    QLabel,
-    QMenu,
-    QPushButton,
-    QSizePolicy,
-    QSplitter,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QCheckBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+                             QMenu, QPushButton, QSizePolicy, QSplitter, QVBoxLayout, QWidget)
 
 from ..models import NodeKind
 from .icons import brand_pixmap, dotted_line_pixmap, icon
@@ -77,8 +57,7 @@ class InspectorSplitter(QSplitter):
         self._pane_width = max(1, int(width))
         self._apply_pane_width()
 
-    def pane_width(self) -> int | None:
-        return self._pane_width
+    def pane_width(self) -> int | None: return self._pane_width
 
     def _apply_pane_width(self) -> None:
         if self._pane_width is None: return
@@ -102,14 +81,8 @@ class LabeledPillToggle(QWidget):
 
     toggled = pyqtSignal(bool)
 
-    def __init__(
-        self,
-        on_label: str = "LINK",
-        off_label: str = "UNLINK",
-        *,
-        checked: bool = True,
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, on_label: str = "LINK", off_label: str = "UNLINK",
+                 *, checked: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
         self._on_label = on_label
         self._off_label = off_label
@@ -184,12 +157,7 @@ class LabeledPillToggle(QWidget):
         # Horizontal line track between LINK and UNLINK
         line_color = QColor(c("accent")) if self._checked else QColor(c("border_hi"))
         painter.setPen(QPen(line_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(
-            int(track_x + 2),
-            int(mid_y),
-            int(track_x + track_w - 2),
-            int(mid_y),
-        )
+        painter.drawLine(int(track_x + 2), int(mid_y), int(track_x + track_w - 2), int(mid_y))
 
         # Rounded-rectangle slider sitting on the line
         thumb_w = 22.0
@@ -214,11 +182,7 @@ class LabeledPillToggle(QWidget):
 
         # Right label ("UNLINK"): always muted/unhighlighted even when selected
         painter.setPen(QColor(c("muted") if not self._checked else c("faint")))
-        painter.drawText(
-            QRectF(track_x + track_w + gap, 0.0, right_w, h),
-            Qt.AlignmentFlag.AlignCenter,
-            self._off_label,
-        )
+        painter.drawText(QRectF(track_x + track_w + gap, 0.0, right_w, h), Qt.AlignmentFlag.AlignCenter, self._off_label)
         painter.end()
 
 
@@ -234,21 +198,9 @@ class NewEntityButton(QPushButton):
         self.setMinimumHeight(34)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         menu = QMenu(self)
-        menu.addAction(
-            icon("task", c("task"), 14),
-            "New task",
-            lambda: self.create_requested.emit(NodeKind.TASK),
-        )
-        menu.addAction(
-            icon("project", c("project"), 14),
-            "New project",
-            lambda: self.create_requested.emit(NodeKind.PROJECT),
-        )
-        menu.addAction(
-            icon("condition", c("condition"), 14),
-            "New condition",
-            lambda: self.create_requested.emit(NodeKind.CONDITION),
-        )
+        menu.addAction(icon("task", c("task"), 14), "New task", lambda: self.create_requested.emit(NodeKind.TASK))
+        menu.addAction(icon("project", c("project"), 14), "New project", lambda: self.create_requested.emit(NodeKind.PROJECT))
+        menu.addAction(icon("condition", c("condition"), 14), "New condition", lambda: self.create_requested.emit(NodeKind.CONDITION))
         self.setMenu(menu)
 
 
@@ -302,15 +254,8 @@ class Divider(QFrame):
         self.setFixedHeight(1)
 
 class IconButton(QPushButton):
-    def __init__(
-        self,
-        icon_name: str,
-        tooltip: str = "",
-        parent: QWidget | None = None,
-        *,
-        color: str | None = None,
-        size: int = 18,
-    ):
+    def __init__(self, icon_name: str, tooltip: str = "", parent: QWidget | None = None,
+                 *, color: str | None = None, size: int = 18):
         super().__init__(parent)
         self.setProperty("variant", "icon")
         self.setIcon(icon(icon_name, color or c("muted"), size))
@@ -320,14 +265,7 @@ class IconButton(QPushButton):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
 class NavButton(QPushButton):
-    def __init__(
-        self,
-        text: str,
-        icon_name: str,
-        parent: QWidget | None = None,
-        *,
-        checkable: bool = True,
-    ):
+    def __init__(self, text: str, icon_name: str, parent: QWidget | None = None, *, checkable: bool = True):
         super().__init__(text, parent)
         self._icon_name = icon_name
         self.setProperty("nav", True)
@@ -338,8 +276,7 @@ class NavButton(QPushButton):
         self.setMinimumHeight(39)
         if checkable: self.toggled.connect(self._sync_icon)
 
-    def _sync_icon(self, checked: bool) -> None:
-        self.setIcon(icon(self._icon_name, c("accent") if checked else c("muted"), 18))
+    def _sync_icon(self, checked: bool) -> None: self.setIcon(icon(self._icon_name, c("accent") if checked else c("muted"), 18))
 
     def sync_theme(self) -> None: self._sync_icon(self.isChecked())
 
@@ -376,13 +313,8 @@ class SegmentedControl(QWidget):
         return 0
 
 class SectionHeader(QWidget):
-    def __init__(
-        self,
-        title: str,
-        subtitle: str = "",
-        action: QWidget | None = None,
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, title: str, subtitle: str = "",
+                 action: QWidget | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.setMaximumHeight(fs(58) if subtitle else fs(34))
@@ -404,15 +336,8 @@ class SectionHeader(QWidget):
         if action is not None: layout.addWidget(action)
 
 class MetricCard(Card):
-    def __init__(
-        self,
-        label: str,
-        value: str = "0",
-        hint: str = "",
-        icon_name: str = "grid",
-        tone_key: str = "accent",
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, label: str, value: str = "0", hint: str = "", icon_name: str = "grid",
+                 tone_key: str = "accent", parent: QWidget | None = None):
         super().__init__(parent)
         self.setMinimumHeight(124)
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
@@ -448,14 +373,8 @@ class MetricCard(Card):
         if hint is not None: self.hint.setText(hint)
 
 class EmptyState(QWidget):
-    def __init__(
-        self,
-        title: str,
-        body: str,
-        icon_name: str = "flow",
-        action: QWidget | None = None,
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, title: str, body: str, icon_name: str = "flow",
+                 action: QWidget | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 42, 32, 42)
@@ -781,8 +700,7 @@ class SuggestedFocusCard(QFrame):
             event.button() == Qt.MouseButton.LeftButton
             and self.recommendation is not None
             and self.rect().contains(event.position().toPoint())
-        ):
-            self.clicked.emit()
+        ): self.clicked.emit()
         super().mouseReleaseEvent(event)
 
 class GreenCheckBox(QCheckBox):
@@ -794,13 +712,7 @@ class GreenCheckBox(QCheckBox):
     width a comfortable click target.
     """
 
-    def __init__(
-        self,
-        text: str = "",
-        parent: QWidget | None = None,
-        *,
-        centered: bool = False,
-    ):
+    def __init__(self, text: str = "", parent: QWidget | None = None, *, centered: bool = False):
         super().__init__(text, parent)
         self._centered = bool(centered)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))

@@ -21,11 +21,8 @@ class ConnectionProbeWorker(QThread):
             from .models import ConnectionStatus
 
             config = self.service.config
-            status = ConnectionStatus(
-                False, config.db_host, config.db_port, config.db_name, str(exc)
-            )
+            status = ConnectionStatus(False, config.db_host, config.db_port, config.db_name, str(exc))
         self.result_ready.emit(status)
-
 
 class ChatWorker(QThread):
     answer_ready = pyqtSignal(object)
@@ -50,7 +47,6 @@ class ChatWorker(QThread):
             answer: ChatAnswer = self.pipeline.ask(self.question, view=self.view, history=self.history)
             self.answer_ready.emit(answer)
         except Exception as exc: self.failed.emit(str(exc))
-
 
 class CalendarSyncWorker(QThread):
     state_ready = pyqtSignal(object)

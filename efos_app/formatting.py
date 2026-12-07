@@ -11,8 +11,7 @@ def fmt_datetime(value: datetime | None, *, include_year: bool = False) -> str:
 
 def fmt_time(value: datetime | None) -> str: return value.strftime("%H:%M") if value else "—"
 
-def fmt_date(value: datetime | None) -> str:
-    return value.strftime("%b %d").replace(" 0", " ") if value else "—"
+def fmt_date(value: datetime | None) -> str: return value.strftime("%b %d").replace(" 0", " ") if value else "—"
 
 def fmt_relative(value: datetime | None) -> str:
     if value is None: return "No timestamp"
@@ -96,10 +95,7 @@ def month_grid(value: datetime) -> list[list[date]]:
     first = value.replace(day=1).date()
     offset = (first.weekday() + 1) % 7
     grid_start = first - timedelta(days=offset)
-    return [
-        [grid_start + timedelta(days=row * 7 + column) for column in range(7)]
-        for row in range(6)
-    ]
+    return [[grid_start + timedelta(days=row * 7 + column) for column in range(7)] for row in range(6)]
 
 def month_label(value: datetime) -> str: return value.strftime("%B %Y")
 

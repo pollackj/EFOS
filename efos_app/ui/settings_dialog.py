@@ -10,20 +10,9 @@ Everything here is *local preference* state. It is persisted by the main window
 through ``efos_app.config.save_ui_state`` and never touches PostgreSQL.
 """
 from __future__ import annotations
-
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (
-    QComboBox,
-    QDialog,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+                             QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from .theme import (APPEARANCE_OPTIONS, fs, normalise_appearance_value)
 from .widgets import Divider, GreenCheckBox, SectionLabel
@@ -79,16 +68,8 @@ class SettingsDialog(QDialog):
     flow_auto_layout_changed = pyqtSignal(bool)
     inspector_width_changed = pyqtSignal(int)
 
-    def __init__(
-        self,
-        *,
-        theme_value: int,
-        font_scale: str = "standard",
-        landing_view: str,
-        flow_auto_layout: bool,
-        inspector_width: int,
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, *, theme_value: int, font_scale: str = "standard", landing_view: str,
+                 flow_auto_layout: bool, inspector_width: int, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("EFOS Settings")
         self.setModal(True)
@@ -178,12 +159,7 @@ class SettingsDialog(QDialog):
         label.setStyleSheet(f"font-size: {fs(12)}px; font-weight: 600; letter-spacing: 0.2px;")
         return _OptionColumn(box, label), box
 
-    def _choice_group(
-        self,
-        options: tuple[tuple[str, int], ...],
-        current: int,
-        on_selected,
-    ) -> tuple[QWidget, dict[int, GreenCheckBox]]:
+    def _choice_group(self, options: tuple[tuple[str, int], ...], current: int, on_selected) -> tuple[QWidget, dict[int, GreenCheckBox]]:
         """Build an exclusive three-column group of centred checkboxes.
 
         The columns share one grid with equal stretch, so two groups stacked in
@@ -217,20 +193,13 @@ class SettingsDialog(QDialog):
         copy.setMinimumWidth(0)
         layout.addWidget(copy)
 
-        self.appearance_choices, self.appearance_boxes = self._choice_group(
-            APPEARANCE_OPTIONS,
-            self._appearance_value,
-            self._on_appearance_selected,
-        )
+        self.appearance_choices, self.appearance_boxes = self._choice_group(APPEARANCE_OPTIONS, self._appearance_value, self._on_appearance_selected)
         layout.addWidget(self.appearance_choices)
 
         layout.addWidget(Divider())
         layout.addWidget(SectionLabel("Inspector width"))
         self.width_choices, self.width_boxes = self._choice_group(
-            INSPECTOR_WIDTH_OPTIONS,
-            self._width_value,
-            self._on_width_selected,
-        )
+            INSPECTOR_WIDTH_OPTIONS, self._width_value, self._on_width_selected)
         layout.addWidget(self.width_choices)
         width_hint = QLabel(
             "Drag the Inspector edge between 360 and 420 px at any time; "
@@ -244,10 +213,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(Divider())
         layout.addWidget(SectionLabel("Text size"))
         self.font_choices, self.font_boxes = self._choice_group(
-            FONT_SIZE_OPTIONS,
-            self._font_code,
-            self._on_font_selected,
-        )
+            FONT_SIZE_OPTIONS, self._font_code, self._on_font_selected)
         layout.addWidget(self.font_choices)
         font_hint = QLabel(
             "Increases interface text across panels, badges, and tables without "
@@ -257,7 +223,6 @@ class SettingsDialog(QDialog):
         font_hint.setWordWrap(True)
         font_hint.setMinimumWidth(0)
         layout.addWidget(font_hint)
-
         return card
 
     def _behaviour_card(self) -> QFrame:
@@ -283,14 +248,7 @@ class SettingsDialog(QDialog):
         return card
 
     # ---------------------------------------------------------------- state
-    def set_values(
-        self,
-        *,
-        theme_value: int,
-        landing_view: str,
-        flow_auto_layout: bool,
-        inspector_width: int,
-    ) -> None:
+    def set_values(self, *, theme_value: int, landing_view: str, flow_auto_layout: bool, inspector_width: int) -> None:
         """Resynchronise the controls after an external change."""
         self._appearance_value = normalise_appearance_value(theme_value)
         self._emitted_theme = self._appearance_value
@@ -307,12 +265,8 @@ class SettingsDialog(QDialog):
         self.flow_check.blockSignals(False)
 
     def sync_theme_value(self, value: int) -> None:
-        self.set_values(
-            theme_value=value,
-            landing_view=self.landing_combo.currentText(),
-            flow_auto_layout=self.flow_check.isChecked(),
-            inspector_width=self._width_value,
-        )
+        self.set_values(theme_value=value, landing_view=self.landing_combo.currentText(),
+                        flow_auto_layout=self.flow_check.isChecked(), inspector_width=self._width_value)
 
     def _sync_controls(self) -> None:
         for value, box in self.appearance_boxes.items():

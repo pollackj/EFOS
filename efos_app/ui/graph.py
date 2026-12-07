@@ -10,34 +10,13 @@ import math
 from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import (
-    QBrush,
-    QColor,
-    QFont,
-    QFontMetricsF,
-    QLinearGradient,
-    QPainter,
-    QPainterPath,
-    QPainterPathStroker,
-    QPen,
-    QPixmap,
-    QPolygonF,
-)
-from PyQt6.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsScene, QGraphicsView)
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter,
+                         QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF)
+from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsScene, QGraphicsView
 
 from ..formatting import fmt_datetime
 from ..logic import condition_truth_label, project_in_dashboard, task_in_dashboard
-from ..models import (
-    Condition,
-    Edge,
-    EdgeKind,
-    NodeKind,
-    NodeRef,
-    Project,
-    ProjectState,
-    Task,
-    TaskState,
-)
+from ..models import Condition, Edge, EdgeKind, NodeKind, NodeRef, Project, ProjectState, Task, TaskState
 from ..service import WorkspaceView
 from .icons import draw_icon
 from .theme import c, fs, state_color
@@ -299,11 +278,7 @@ class FlowNodeItem(QGraphicsObject):
 
         painter.setFont(self._font_kind)
         painter.setPen(QColor(color.red(), color.green(), color.blue(), 230))
-        painter.drawText(
-            QRectF(56, 15, 130, 14),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            self._kind_text(),
-        )
+        painter.drawText(QRectF(56, 15, 130, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._kind_text())
 
         if self.ref.kind is NodeKind.CONDITION:
             value = self._condition_value()
@@ -319,11 +294,7 @@ class FlowNodeItem(QGraphicsObject):
         painter.setPen(QColor(c("text")))
         metrics = QFontMetricsF(self._font_title)
         title = metrics.elidedText(self._title(), Qt.TextElideMode.ElideRight, NODE_WIDTH - 32)
-        painter.drawText(
-            QRectF(16, 50, NODE_WIDTH - 32, 22),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            title,
-        )
+        painter.drawText(QRectF(16, 50, NODE_WIDTH - 32, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
 
         painter.setFont(self._font_body)
         painter.setPen(QColor(c("muted")))
@@ -339,36 +310,19 @@ class FlowNodeItem(QGraphicsObject):
         if self.ref.kind is NodeKind.TASK and self.task:
             footer = "Recurring" if self.task.is_recurring else "One-shot"
             if self.task.scheduled_end: footer += " · " + self.task.scheduled_end.strftime("%H:%M")
-            painter.drawText(
-                QRectF(16, NODE_HEIGHT - 27, 150, 18),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                footer,
-            )
+            painter.drawText(QRectF(16, NODE_HEIGHT - 27, 150, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, footer)
         elif self.ref.kind is NodeKind.PROJECT and self.project:
             footer = (
                 "Requirements Undefined"
                 if self.project.resolution_conditions_unknown
                 else "Requirements defined"
             )
-            painter.drawText(
-                QRectF(16, NODE_HEIGHT - 27, 165, 18),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                footer,
-            )
+            painter.drawText(QRectF(16, NODE_HEIGHT - 27, 165, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, footer)
         elif self.ref.kind is NodeKind.CONDITION and self.condition:
-            painter.drawText(
-                QRectF(16, NODE_HEIGHT - 27, 120, 18),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                "Click to toggle",
-            )
+            painter.drawText(QRectF(16, NODE_HEIGHT - 27, 120, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Click to toggle")
             value = self._condition_value()
-            self._draw_pill(
-                painter,
-                self._toggle_rect(),
-                condition_truth_label(value),
-                QColor(state_color(condition_truth_label(value).lower())),
-                interactive=True,
-            )
+            self._draw_pill(painter, self._toggle_rect(), condition_truth_label(value),
+                            QColor(state_color(condition_truth_label(value).lower())), interactive=True)
 
     def _draw_pill(self, painter: QPainter, rect: QRectF, text: str, color: QColor, *, interactive: bool = False) -> None:
         painter.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 80), 1))
@@ -379,14 +333,11 @@ class FlowNodeItem(QGraphicsObject):
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
     def itemChange(self, change, value):  # type: ignore[no-untyped-def]
-        if change in (
-            QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged,
-            QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged,
-            QGraphicsItem.GraphicsItemChange.ItemVisibleHasChanged,
-        ):
+        if change in (QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged,
+                      QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged,
+                      QGraphicsItem.GraphicsItemChange.ItemVisibleHasChanged):
             if self.scene_ref is not None: self.scene_ref.refresh_edges()
-            if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
-                self.setZValue(12 if value else 10)
+            if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged: self.setZValue(12 if value else 10)
         return super().itemChange(change, value)
 
     def hoverEnterEvent(self, event):  # type: ignore[no-untyped-def]
@@ -465,8 +416,7 @@ class EdgeItem(QGraphicsItem):
         self._label_text = label_text
         self.update()
 
-    def boundingRect(self) -> QRectF:
-        return self._path.boundingRect().united(self._label_rect).adjusted(-10, -10, 10, 10)
+    def boundingRect(self) -> QRectF: return self._path.boundingRect().united(self._label_rect).adjusted(-10, -10, 10, 10)
 
     def shape(self) -> QPainterPath:
         stroker = QPainterPathStroker()
@@ -480,12 +430,8 @@ class EdgeItem(QGraphicsItem):
         selected = self.isSelected()
         color = QColor(c(self._color_key))
         alpha = 245 if selected or self._hover else 165
-        pen = QPen(
-            QColor(color.red(), color.green(), color.blue(), alpha),
-            2.2 if selected or self._hover else 1.6,
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-        )
+        pen = QPen(QColor(color.red(), color.green(), color.blue(), alpha), 2.2 if selected or self._hover else 1.6,
+                   Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         if self.edge.kind is EdgeKind.PREREQUISITE: pen.setStyle(Qt.PenStyle.SolidLine)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -505,7 +451,6 @@ class EdgeItem(QGraphicsItem):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(color.red(), color.green(), color.blue(), alpha))
         painter.drawPolygon(arrow)
-
         painter.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 90), 1))
         painter.setBrush(QColor(c("surface")))
         painter.drawRoundedRect(self._label_rect, 6, 6)
@@ -635,10 +580,8 @@ class FlowScene(QGraphicsScene):
         for ref in chain_refs: incoming[ref].sort(key=lambda r: (r.kind.value, snapshot.get_name(r).casefold()))
 
         # Sinks are the rightmost nodes in each connected chain (e.g., Projects)
-        sinks = sorted(
-            [ref for ref in chain_refs if not outgoing[ref]],
-            key=lambda r: (0 if r.kind == NodeKind.PROJECT else 1, snapshot.get_name(r).casefold()),
-        )
+        sinks = sorted([ref for ref in chain_refs if not outgoing[ref]],
+                       key=lambda r: (0 if r.kind == NodeKind.PROJECT else 1, snapshot.get_name(r).casefold()))
 
         # Column assignment: "source" ("From start") vs. "sink" ("To finish")
         if self.layout_mode == "sink":
@@ -804,8 +747,7 @@ class FlowScene(QGraphicsScene):
         self.cancel_connection()
         if source and target and target is not source: self.connect_requested.emit(source.ref, target.ref)
         elif source and target is source: self.status_message.emit("A node cannot depend on itself.", "error")
-        elif source and target is None:
-            self.status_message.emit("Release the connection on another node.", "info")
+        elif source and target is None: self.status_message.emit("Release the connection on another node.", "info")
 
     def cancel_connection(self) -> None:
         if self._hover_target:
@@ -977,11 +919,7 @@ class FlowView(QGraphicsView):
     def capture_view_state(self) -> dict:
         """Snapshot the zoom level and the scene point at the viewport centre."""
         centre = self.mapToScene(self.viewport().rect().center())
-        return {
-            "zoom": float(self._zoom),
-            "center_x": float(centre.x()),
-            "center_y": float(centre.y()),
-        }
+        return {"zoom": float(self._zoom), "center_x": float(centre.x()), "center_y": float(centre.y())}
 
     def restore_view_state(self, state: dict | None) -> bool:
         """Restore a snapshot taken by :meth:`capture_view_state`."""
@@ -990,10 +928,7 @@ class FlowView(QGraphicsView):
         except (TypeError, ValueError): zoom = 1.0
         zoom = max(0.32, min(2.2, zoom))
         try:
-            centre = QPointF(
-                float(state.get("center_x", 0.0)),
-                float(state.get("center_y", 0.0)),
-            )
+            centre = QPointF(float(state.get("center_x", 0.0)), float(state.get("center_y", 0.0)))
         except (TypeError, ValueError): centre = QPointF(0.0, 0.0)
         self.resetTransform()
         if abs(zoom - 1.0) > 1e-6: self.scale(zoom, zoom)

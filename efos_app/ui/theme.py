@@ -37,11 +37,7 @@ DEFAULT_THEME = THEME_DARK
 #   Dark     → stop 0 (Deep Dark, the first-run default, formerly persisted 0)
 #   Graphite → stop 2 (formerly persisted 20)
 #   Slate    → stop 4 (formerly persisted 40)
-APPEARANCE_OPTIONS: tuple[tuple[str, int], ...] = (
-    ("Dark", 0),
-    ("Graphite", 2),
-    ("Slate", 4),
-)
+APPEARANCE_OPTIONS: tuple[tuple[str, int], ...] = (("Dark", 0), ("Graphite", 2), ("Slate", 4))
 APPEARANCE_VALUES = tuple(value for _label, value in APPEARANCE_OPTIONS)
 APPEARANCE_LABELS = {value: label for label, value in APPEARANCE_OPTIONS}
 
@@ -51,14 +47,7 @@ THEME_PRESETS: dict[str, int] = {THEME_DARK: 0, THEME_GRAPHITE: 2, THEME_SLATE: 
 THEME_STEPS = (0, 1, 2, 3, 4, 5)
 # Backwards-compatible alias for code that iterates the stop list.
 PRESET_VALUES = THEME_STEPS
-THEME_STEP_LABELS = {
-    0: "Deep Dark",
-    1: "Charcoal",
-    2: "Graphite",
-    3: "Steel",
-    4: "Slate",
-    5: "Neutral Slate",
-}
+THEME_STEP_LABELS = {0: "Deep Dark", 1: "Charcoal", 2: "Graphite", 3: "Steel", 4: "Slate", 5: "Neutral Slate"}
 # Names persisted by builds that exposed the 0–100 slider. ``light`` migrates
 # onto Slate, the most lifted appearance choice available.
 LEGACY_THEME_NAMES = {"light": 4, "deep dark": 0, "charcoal": 0, "steel": 2, "neutral slate": 4}
@@ -155,28 +144,13 @@ _RGBA_RE = re.compile(
 FONT_FAMILY = "Segoe UI Variable Text"
 FONT_DISPLAY = "Segoe UI Variable Display"
 
-STATE_COLORS = {
-    "ready": "green",
-    "blocked": "amber",
-    "completed": "blue",
-    "deferred": "faint",
-    "active": "accent",
-    "stalled": "amber",
-    "shelved": "faint",
-    "resolved": "green",
-    "true": "green",
-    "false": "red",
-    "unknown": "muted",
-}
+STATE_COLORS = {"ready": "green", "blocked": "amber", "completed": "blue", "deferred": "faint", "active": "accent", "stalled": "amber",
+                "shelved": "faint", "resolved": "green", "true": "green", "false": "red", "unknown": "muted"}
 
 _current_value = 0
 _cache: dict[int, dict[str, str]] = {}
 
-FONT_SCALES: dict[str, float] = {
-    "standard": 1.0,
-    "large": 1.15,
-    "xlarge": 1.30,
-}
+FONT_SCALES: dict[str, float] = {"standard": 1.0, "large": 1.15, "xlarge": 1.30}
 _FONT_SCALE: float = 1.0
 _FONT_PRESET: str = "standard"
 
@@ -192,10 +166,8 @@ def set_font_scale(preset: str | float) -> None:
 
 def fs(px: int) -> int:
     scaled = round(px * _FONT_SCALE)
-    if _FONT_PRESET == "large" and px <= 11:
-        return max(13, scaled)
-    if _FONT_PRESET == "xlarge" and px <= 11:
-        return max(15, scaled)
+    if _FONT_PRESET == "large" and px <= 11: return max(13, scaled)
+    if _FONT_PRESET == "xlarge" and px <= 11: return max(15, scaled)
     return max(8, scaled)
 
 # ---------------------------------------------------------------------------
@@ -281,16 +253,10 @@ def _contrast_ratio(first: tuple[int, int, int], second: tuple[int, int, int]) -
     high, low = sorted((_relative_luminance(first), _relative_luminance(second)), reverse=True)
     return (high + 0.05) / (low + 0.05)
 
-def _meets_contrast(
-    rgb: tuple[int, int, int], backgrounds: list[tuple[int, int, int]], floor: float
-) -> bool:
+def _meets_contrast(rgb: tuple[int, int, int], backgrounds: list[tuple[int, int, int]], floor: float) -> bool:
     return min(_contrast_ratio(rgb, background) for background in backgrounds) >= floor
 
-def _ensure_contrast(
-    value: str,
-    backgrounds: list[tuple[int, int, int]],
-    floor: float,
-) -> str:
+def _ensure_contrast(value: str, backgrounds: list[tuple[int, int, int]], floor: float) -> str:
     """Nudge a foreground color toward white/black until it meets the floor."""
     source = _parse_color(value)
     rgb = source[:3]
@@ -396,7 +362,6 @@ def normalise_appearance_value(value: int | float | str | None) -> int:
     if legacy <= 30: return 2
     return 4
 
-
 def migrate_persisted_appearance(state: dict) -> int:
     """Resolve a persisted ``ui_state`` mapping to a curated appearance stop.
 
@@ -466,13 +431,8 @@ def display_font(size: int = 10, weight: QFont.Weight = QFont.Weight.DemiBold) -
     font.setWeight(weight)
     return font
 
-def apply_theme(
-    app: QApplication,
-    name: str | int | None = None,
-    *,
-    value: int | None = None,
-    font_scale: str | float | None = None,
-) -> str:
+def apply_theme(app: QApplication, name: str | int | None = None, *, value: int | None = None,
+                font_scale: str | float | None = None) -> str:
     if value is not None: set_theme_value(value)
     elif name is not None: set_theme(name)
     if font_scale is not None: set_font_scale(font_scale)
@@ -507,25 +467,13 @@ def enable_native_title_bar(widget: QWidget) -> None:
     try:
         hwnd = int(widget.winId())
         dark = 1 if is_dark() else 0
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 20, ctypes.byref(ctypes.c_int(dark)), ctypes.sizeof(ctypes.c_int)
-        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(dark)), ctypes.sizeof(ctypes.c_int))
         background = _parse_color(c("bg"))
         bg_color = background[0] | (background[1] << 8) | (background[2] << 16)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd,
-            35,
-            ctypes.byref(ctypes.c_int(bg_color)),
-            ctypes.sizeof(ctypes.c_int),
-        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(ctypes.c_int(bg_color)), ctypes.sizeof(ctypes.c_int))
         border = _parse_color("#3A3D42")
         border_color = border[0] | (border[1] << 8) | (border[2] << 16)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd,
-            34,
-            ctypes.byref(ctypes.c_int(border_color)),
-            ctypes.sizeof(ctypes.c_int),
-        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(ctypes.c_int(border_color)), ctypes.sizeof(ctypes.c_int))
         corner = ctypes.c_int(2)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
     except Exception: return

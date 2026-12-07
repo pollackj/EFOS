@@ -4,39 +4,15 @@ import secrets
 from datetime import date, datetime, time
 from PyQt6.QtCore import QDate, QTime, Qt
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDateEdit,
-    QDialog,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
-    QSpinBox,
-    QTimeEdit,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
 from ..config import (DbProfile, save_runtime_password, save_runtime_profile)
 from ..db import provision_database, test_connection
 from ..errors import EFOSError
 from ..formatting import fmt_datetime
 from ..logic import availability_summary, normalize_availability_windows
-from ..models import (
-    AvailabilityWindow,
-    CalendarItem,
-    Deadline,
-    NodeKind,
-    RecurrenceFrequency,
-    RecurrenceSeries,
-)
+from ..models import AvailabilityWindow, CalendarItem, Deadline, NodeKind, RecurrenceFrequency, RecurrenceSeries
 from .theme import c, enable_native_title_bar, fs, rgba
 from .widgets import Badge, Card, Divider, GreenCheckBox, IconButton
 
@@ -95,11 +71,8 @@ class CreateEntityDialog(BaseDialog):
                 "A new project starts with undefined requirements. Automated "
                 "resolution is blocked until dependencies are attached.",
             ),
-            NodeKind.CONDITION: (
-                "New condition",
-                "Condition",
-                "Conditions are external three-valued facts: TRUE, FALSE, or UNKNOWN.",
-            ),
+            NodeKind.CONDITION: ("New condition", "Condition",
+                                 "Conditions are external three-valued facts: TRUE, FALSE, or UNKNOWN."),
         }
         title, self.noun, subtitle = labels[kind]
         super().__init__(parent, title, subtitle, 500)
@@ -110,11 +83,7 @@ class CreateEntityDialog(BaseDialog):
         self.root.addWidget(name_label)
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText(
-            {
-                "Task": "e.g. Draft the launch brief",
-                "Project": "e.g. Q4 launch",
-                "Condition": "e.g. Design approved",
-            }[self.noun]
+            {"Task": "e.g. Draft the launch brief", "Project": "e.g. Q4 launch", "Condition": "e.g. Design approved"}[self.noun]
         )
         self.name_edit.setMinimumHeight(38)
         self.root.addWidget(self.name_edit)
@@ -171,8 +140,7 @@ class CreateEntityDialog(BaseDialog):
 
     def values(self) -> dict:
         data = {"name": self.name_edit.text().strip()}
-        if self.kind is NodeKind.CONDITION and self.value_combo:
-            data["evaluation_state"] = self.value_combo.currentData()
+        if self.kind is NodeKind.CONDITION and self.value_combo: data["evaluation_state"] = self.value_combo.currentData()
         return data
 
 class ProjectResolutionDialog(BaseDialog):
@@ -184,19 +152,8 @@ class ProjectResolutionDialog(BaseDialog):
     the dialog was dismissed without a decision.
     """
 
-    def __init__(
-        self,
-        project_name: str,
-        *,
-        requirement_count: int = 0,
-        parent: QWidget | None = None,
-    ):
-        super().__init__(
-            parent,
-            "Project finished?",
-            f"All currently defined requirements for “{project_name}” are satisfied.",
-            580,
-        )
+    def __init__(self, project_name: str, *, requirement_count: int = 0, parent: QWidget | None = None):
+        super().__init__(parent, "Project finished?", f"All currently defined requirements for “{project_name}” are satisfied.", 580)
         self.project_name = project_name
         self.requirement_count = requirement_count
         self.choice: bool | None = None
@@ -254,14 +211,8 @@ class ProjectResolutionDialog(BaseDialog):
 class RecurrenceDialog(BaseDialog):
     """Recurrence editor for the Series that governs a recurring Task."""
 
-    def __init__(
-        self,
-        rule: RecurrenceSeries | None = None,
-        parent: QWidget | None = None,
-        *,
-        window_start: datetime | None = None,
-        window_end: datetime | None = None,
-    ):
+    def __init__(self, rule: RecurrenceSeries | None = None, parent: QWidget | None = None,
+                 *, window_start: datetime | None = None, window_end: datetime | None = None):
         super().__init__(
             parent,
             "Recurrence",
@@ -415,8 +366,7 @@ class RecurrenceDialog(BaseDialog):
         layout.addWidget(widget)
         return holder
 
-    def _frequency(self) -> RecurrenceFrequency:
-        return self.frequency.currentData() or RecurrenceFrequency.WEEKLY
+    def _frequency(self) -> RecurrenceFrequency: return self.frequency.currentData() or RecurrenceFrequency.WEEKLY
 
     def _sync_visibility(self) -> None:
         frequency = self._frequency()
@@ -450,13 +400,11 @@ class RecurrenceDialog(BaseDialog):
         if frequency is RecurrenceFrequency.WEEKLY and days:
             names = {"MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "Thu", "FR": "Fri", "SA": "Sat", "SU": "Sun"}
             text += " on " + ", ".join(names[day] for day in days)
-        if frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY):
-            text += f" on day {self.month_day.value()}"
+        if frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY): text += f" on day {self.month_day.value()}"
         mode = self.ends_combo.currentData()
         if mode == "count": text += f", {self.count_spin.value()} occurrences"
         elif mode == "until": text += f", until {self.until_edit.date().toString('MMM d, yyyy')}"
-        if self._window_start and self._window_end:
-            text += f" · {self._window_start:%H:%M}–{self._window_end:%H:%M}"
+        if self._window_start and self._window_end: text += f" · {self._window_start:%H:%M}–{self._window_end:%H:%M}"
         self.summary.setText(text)
 
     def _validate(self) -> None:
@@ -495,13 +443,7 @@ class RecurrenceDialog(BaseDialog):
             if frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY)
             else None,
             "occurrence_count": self.count_spin.value() if mode == "count" else None,
-            "until_date": datetime(
-                self.until_edit.date().year(),
-                self.until_edit.date().month(),
-                self.until_edit.date().day(),
-                23,
-                59,
-            )
+            "until_date": datetime(self.until_edit.date().year(), self.until_edit.date().month(), self.until_edit.date().day(), 23, 59)
             if mode == "until"
             else None,
             "reset_hour": start_h,
@@ -699,13 +641,7 @@ class DeadlineDialog(BaseDialog):
     and is independent of Availability, Schedule, recurrence, and lifecycle.
     """
 
-    def __init__(
-        self,
-        deadline: Deadline | None = None,
-        parent: QWidget | None = None,
-        *,
-        entity_noun: str = "Task",
-    ):
+    def __init__(self, deadline: Deadline | None = None, parent: QWidget | None = None, *, entity_noun: str = "Task"):
         super().__init__(
             parent,
             "Deadline",
@@ -724,11 +660,8 @@ class DeadlineDialog(BaseDialog):
         self.date_edit.setDisplayFormat("MMM d, yyyy")
         self.date_edit.setMinimumHeight(36)
         if deadline is not None:
-            self.date_edit.setDate(
-                QDate(deadline.on_date.year, deadline.on_date.month, deadline.on_date.day)
-            )
-        else:
-            self.date_edit.setDate(QDate.currentDate())
+            self.date_edit.setDate(QDate(deadline.on_date.year, deadline.on_date.month, deadline.on_date.day))
+        else: self.date_edit.setDate(QDate.currentDate())
         self.root.addWidget(self.date_edit)
 
         self.time_check = GreenCheckBox("Also specify a time")
@@ -740,11 +673,8 @@ class DeadlineDialog(BaseDialog):
         self.time_edit.setDisplayFormat("HH:mm")
         self.time_edit.setMinimumHeight(34)
         if deadline is not None and deadline.at_time is not None:
-            self.time_edit.setTime(
-                QTime(deadline.at_time.hour, deadline.at_time.minute)
-            )
-        else:
-            self.time_edit.setTime(QTime(9, 0))
+            self.time_edit.setTime(QTime(deadline.at_time.hour, deadline.at_time.minute))
+        else: self.time_edit.setTime(QTime(9, 0))
         self.root.addWidget(self._labeled("TIME (OPTIONAL)", self.time_edit))
 
         note = QLabel(
@@ -793,11 +723,8 @@ class DeadlineDialog(BaseDialog):
     def values(self) -> dict:
         day = self.date_edit.date()
         clock = self.time_edit.time() if self.time_check.isChecked() else None
-        return {
-            "date": date(day.year(), day.month(), day.day()),
-            "time": time(clock.hour(), clock.minute()) if clock is not None else None,
-            "removed": self.removed,
-        }
+        return {"date": date(day.year(), day.month(), day.day()),
+                "time": time(clock.hour(), clock.minute()) if clock is not None else None, "removed": self.removed}
 
     def deadline(self) -> Deadline | None:
         if self.removed: return None
@@ -966,14 +893,7 @@ class SchemaMismatchDialog(BaseDialog):
 class DatabaseSetupDialog(BaseDialog):
     """Single-step PostgreSQL setup: provisions schema and auto-generates the restricted app role."""
 
-    def __init__(
-        self,
-        host: str = "localhost",
-        port: int = 5432,
-        database: str = "efos",
-        app_user: str = "efos_app",
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, host: str = "localhost", port: int = 5432, database: str = "efos", app_user: str = "efos_app", parent: QWidget | None = None):
         super().__init__(
             parent,
             "Database setup",
@@ -1085,37 +1005,18 @@ class DatabaseSetupDialog(BaseDialog):
         try:
             provision_database(admin, target)
             save_runtime_profile(
-                {
-                    "host": target.host,
-                    "port": target.port,
-                    "user": target.user,
-                    "database": target.database,
-                    "admin_user": admin.user,
-                }
+                {"host": target.host, "port": target.port, "user": target.user, "database": target.database, "admin_user": admin.user}
             )
             save_runtime_password(target.user, target.password)
             self._show_status(True, "Database initialized and restricted application role granted.")
-            self.result_values = {
-                "host": target.host,
-                "port": target.port,
-                "user": target.user,
-                "database": target.database,
-                "admin_user": admin.user,
-            }
+            self.result_values = {"host": target.host, "port": target.port, "user": target.user, "database": target.database, "admin_user": admin.user}
             self.accept()
         except EFOSError as exc: self._show_status(False, str(exc))
         except Exception as exc:  # pragma: no cover - defensive
             self._show_status(False, f"{type(exc).__name__}: {exc}")
         finally: self.init_button.setEnabled(True)
 
-def confirm_dialog(
-    parent: QWidget | None,
-    title: str,
-    body: str,
-    *,
-    confirm_text: str = "Delete",
-    destructive: bool = True,
-) -> bool:
+def confirm_dialog(parent: QWidget | None, title: str, body: str, *, confirm_text: str = "Delete", destructive: bool = True) -> bool:
     box = QMessageBox(parent)
     box.setWindowTitle(title)
     box.setText(title)

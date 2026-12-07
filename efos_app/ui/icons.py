@@ -2,18 +2,20 @@
 from __future__ import annotations
 import math
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF)
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from .theme import c
+
+_ICON_CACHE: dict[tuple[str, str, str, str, int], QIcon] = {}
 
 def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     color = color or c("muted")
+    accent = c("accent")
+    faint = c("faint")
+    key = (name, color, accent, faint, size)
+    cached = _ICON_CACHE.get(key)
+    if cached is not None: return cached
     result = QIcon()
-    for mode, tint in (
-        (QIcon.Mode.Normal, color),
-        (QIcon.Mode.Selected, c("accent")),
-        (QIcon.Mode.Active, color),
-        (QIcon.Mode.Disabled, c("faint")),
-    ):
+    for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Selected, accent), (QIcon.Mode.Active, color), (QIcon.Mode.Disabled, faint)):
         pix = QPixmap(size, size)
         pix.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pix)
@@ -21,6 +23,7 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         draw_icon(painter, name, QRectF(0, 0, size, size), tint)
         painter.end()
         result.addPixmap(pix, mode, QIcon.State.Off)
+    _ICON_CACHE[key] = result
     return result
 
 def draw_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
@@ -235,10 +238,8 @@ def draw_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
         painter.drawEllipse(QPointF(12, 12), 4.2, 4.2)
         for angle in range(0, 360, 45):
             radians = math.radians(angle)
-            painter.drawLine(
-                QPointF(12 + math.cos(radians) * 7.4, 12 + math.sin(radians) * 7.4),
-                QPointF(12 + math.cos(radians) * 10.2, 12 + math.sin(radians) * 10.2),
-            )
+            painter.drawLine(QPointF(12 + math.cos(radians) * 7.4, 12 + math.sin(radians) * 7.4),
+                             QPointF(12 + math.cos(radians) * 10.2, 12 + math.sin(radians) * 10.2))
     elif name == "moon":
         path = QPainterPath()
         path.addEllipse(QRectF(5.5, 3.5, 15, 15))
@@ -284,10 +285,8 @@ def draw_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
         painter.drawEllipse(QPointF(12, 12), 8.2, 8.2)
         for angle in range(0, 360, 45):
             radians = math.radians(angle)
-            painter.drawLine(
-                QPointF(12 + math.cos(radians) * 8.2, 12 + math.sin(radians) * 8.2),
-                QPointF(12 + math.cos(radians) * 10.4, 12 + math.sin(radians) * 10.4),
-            )
+            painter.drawLine(QPointF(12 + math.cos(radians) * 8.2, 12 + math.sin(radians) * 8.2),
+                             QPointF(12 + math.cos(radians) * 10.4, 12 + math.sin(radians) * 10.4))
     elif name == "image":
         painter.drawRoundedRect(QRectF(3.5, 5, 17, 14), 2, 2)
         painter.drawEllipse(QPointF(8.5, 9.5), 1.5, 1.5)
@@ -302,7 +301,11 @@ def draw_icon(painter: QPainter, name: str, rect: QRectF, color: str) -> None:
     else: painter.drawEllipse(QPointF(12, 12), 7, 7)
     painter.restore()
 
+_PIXMAP_CACHE: dict[tuple, QPixmap] = {}
+
 def brand_pixmap(size: int = 64) -> QPixmap:
+    key = ("brand", size, c("surface_3"), c("accent"), c("teal"), c("amber"))
+    if key in _PIXMAP_CACHE: return _PIXMAP_CACHE[key]
     pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
@@ -323,19 +326,23 @@ def brand_pixmap(size: int = 64) -> QPixmap:
     painter.setBrush(QColor(c("amber")))
     painter.drawEllipse(QPointF(45, 21), 6.5, 6.5)
     painter.end()
+    _PIXMAP_CACHE[key] = pix
     return pix
 
 def dotted_line_pixmap(width: int = 120, height: int = 12) -> QPixmap:
     """Colored dotted-line graphic used in the EFOS brand lockup."""
+    colors = (c("accent"), c("teal"), c("amber"), c("accent_2"))
+    key = ("dotted", width, height, colors)
+    if key in _PIXMAP_CACHE: return _PIXMAP_CACHE[key]
     pix = QPixmap(width, height)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    colors = [c("accent"), c("teal"), c("amber"), c("accent_2")]
     painter.setPen(Qt.PenStyle.NoPen)
     for index in range(14):
         x = 4 + index * ((width - 8) / 14)
         painter.setBrush(QColor(colors[index % len(colors)]))
         painter.drawEllipse(QPointF(x, height / 2), 1.6, 1.6)
     painter.end()
+    _PIXMAP_CACHE[key] = pix
     return pix

@@ -91,26 +91,14 @@ class RagPipeline:
         self.config = config
         self.service = service
 
-    def ask(
-        self,
-        question: str,
-        *,
-        view: WorkspaceView | None = None,
-        history: Iterable[dict[str, str]] | None = None,
-    ) -> ChatAnswer:
+    def ask(self, question: str, *, view: WorkspaceView | None = None, history: Iterable[dict[str, str]] | None = None) -> ChatAnswer:
         question = (question or "").strip()
         if not question: raise ValueError("Ask a question first.")
         started = time.perf_counter()
         if is_priority_request(question):
             items, narrative = self.service.priority_items(view)
-            return ChatAnswer(
-                route="PRIORITIES",
-                text=narrative,
-                context_chars=0,
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                route_reason=(f"local read-only analyzer · {len(items)} ready task(s) selected"),
-                model_calls=0,
-            )
+            return ChatAnswer(route="PRIORITIES", text=narrative, context_chars=0, elapsed_ms=int((time.perf_counter() - started) * 1000),
+                              route_reason=(f"local read-only analyzer · {len(items)} ready task(s) selected"), model_calls=0)
         if not self.config.deepseek_enabled: raise ExternalServiceError("DEEPSEEK_API_KEY is not configured. Add it to the .env profile.")
         recent = _recent_history(history)
         route, reason = self._route(question, recent)
@@ -118,38 +106,16 @@ class RagPipeline:
         if route == "QUERY":
             sql, title = self._compile_query(question, recent, context)
             if not sql:
-                return ChatAnswer(
-                    route=route,
-                    text="The schema cannot answer that question as written.",
-                    context_chars=len(context),
-                    elapsed_ms=int((time.perf_counter() - started) * 1000),
-                    route_reason=reason,
-                    title=title,
-                    model_calls=2,
-                )
+                return ChatAnswer(route=route, text="The schema cannot answer that question as written.", context_chars=len(context),
+                                  elapsed_ms=int((time.perf_counter() - started) * 1000), route_reason=reason, title=title, model_calls=2)
             columns, rows, safe_sql = self._execute_query(sql)
             text = _summarize_result(title, columns, rows)
-            return ChatAnswer(
-                route=route,
-                text=text,
-                sql=safe_sql,
-                title=title,
-                columns=columns,
-                rows=rows,
-                context_chars=len(context),
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-                route_reason=reason,
-                model_calls=2,
-            )
+            return ChatAnswer(route=route, text=text, sql=safe_sql, title=title, columns=columns, rows=rows, context_chars=len(context),
+                              elapsed_ms=int((time.perf_counter() - started) * 1000), route_reason=reason, model_calls=2)
         text = self._chat(question, recent, context)
-        return ChatAnswer(
-            route="CHAT",
-            text=text,
-            context_chars=len(context),
-            elapsed_ms=int((time.perf_counter() - started) * 1000),
-            route_reason=reason,
-            model_calls=2,
-        )
+        return ChatAnswer(route="CHAT", text=text, context_chars=len(context),
+                          elapsed_ms=int((time.perf_counter() - started) * 1000),
+                          route_reason=reason, model_calls=2)
 
     # --------------------------------------------------------------- pass 1
     def _route(self, question: str, history: list[dict[str, str]]) -> tuple[str, str]:
@@ -205,26 +171,16 @@ class RagPipeline:
     # ---------------------------------------------------------------- HTTP
     def _complete(self, messages: list[dict[str, str]], *, temperature: float, max_tokens: int, json_mode: bool,) -> str:
         url = f"{self.config.deepseek_base_url}/chat/completions"
-        payload: dict[str, Any] = {
-            "model": self.config.deepseek_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
+        payload: dict[str, Any] = {"model": self.config.deepseek_model, "messages": messages,
+                                   "temperature": temperature, "max_tokens": max_tokens, "stream": False}
         if json_mode: payload["response_format"] = {"type": "json_object"}
         try:
             response = requests.post(
                 url,
-                headers={
-                    "Authorization": f"Bearer {self.config.deepseek_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=45,
+                headers={"Authorization": f"Bearer {self.config.deepseek_api_key}", "Content-Type": "application/json"},
+                json=payload, timeout=45,
             )
-        except requests.RequestException as exc:
-            raise ExternalServiceError(f"DeepSeek network request failed ({type(exc).__name__}).") from exc
+        except requests.RequestException as exc: raise ExternalServiceError(f"DeepSeek network request failed ({type(exc).__name__}).") from exc
         if response.status_code != 200:
             detail = ""
             try:
@@ -250,8 +206,7 @@ def _recent_history(history: Iterable[dict[str, str]] | None) -> list[dict[str, 
         if role in ("user", "assistant") and content: cleaned.append({"role": role, "content": content[:1600]})
     return cleaned
 
-def _history_text(history: list[dict[str, str]]) -> str:
-    return "\n".join(f"{m['role'].upper()}: {m['content']}" for m in history)
+def _history_text(history: list[dict[str, str]]) -> str: return "\n".join(f"{m['role'].upper()}: {m['content']}" for m in history)
 
 def _with_history(question: str, history: list[dict[str, str]]) -> str:
     prior = _history_text(history)
@@ -317,11 +272,9 @@ def _summarize_result(title: str, columns: list[str], rows: list[dict[str, Any]]
             details.append(f"Window: {start} – {end_part}")
         elif start: details.append(f"Starts: {start}")
 
-        handled = {
-            "id", "name", "display_name", "title", "current_state",
-            "evaluation_state", "state", "scheduled_start", "scheduled_end",
-            "created_at", "updated_at",
-        }
+        handled = {"id", "name", "display_name", "title", "current_state",
+                   "evaluation_state", "state", "scheduled_start",
+                   "scheduled_end", "created_at", "updated_at"}
         for col in columns:
             if col in handled: continue
             val = row.get(col)

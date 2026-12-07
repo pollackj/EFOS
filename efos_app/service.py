@@ -7,42 +7,12 @@ from .calendar_service import CalendarService
 from .config import AppConfig
 from .db import Database
 from .errors import ConflictError, EFOSError, NotFoundError, ValidationError
-from .logic import (
-    GRACE_PERIOD,
-    Evaluation,
-    active_deadlines,
-    evaluate_workspace,
-    priority_narrative,
-    recommend,
-    reconcile_plan,
-    validate_connection,
-    validate_project_transition,
-    validate_task_transition,
-)
-from .models import (
-    AvailabilityWindow,
-    CalendarItem,
-    ChatMessage,
-    ChatThread,
-    Condition,
-    ConnectionStatus,
-    CustomQuery,
-    Deadline,
-    Edge,
-    EdgeKind,
-    NodeKind,
-    NodeRef,
-    PriorityItem,
-    Project,
-    ProjectState,
-    Recommendation,
-    RecurrenceFrequency,
-    RecurrenceSeries,
-    SyncState,
-    Task,
-    TaskState,
-    WorkspaceSnapshot,
-)
+from .logic import (GRACE_PERIOD, Evaluation, active_deadlines, evaluate_workspace, priority_narrative, recommend,
+                    reconcile_plan, validate_connection, validate_project_transition, validate_task_transition)
+from .models import (AvailabilityWindow, CalendarItem, ChatMessage, ChatThread, Condition, ConnectionStatus,
+                     CustomQuery, Deadline, Edge, EdgeKind, NodeKind, NodeRef, PriorityItem, Project,
+                     ProjectState, Recommendation, RecurrenceFrequency, RecurrenceSeries, SyncState,
+                     Task, TaskState, WorkspaceSnapshot)
 from .repository import Repository
 
 @dataclass(slots=True)
@@ -59,8 +29,6 @@ class WorkspaceView:
     evaluation: Evaluation
     changes: list[StateChange] = field(default_factory=list)
     recommendation: Recommendation | None = None
-    # ACTIVE Projects whose defined requirements are all satisfied. They stay
-    # ACTIVE until the UI confirms that the Project is actually finished.
     project_resolution_candidates: list[Project] = field(default_factory=list)
 
     def status_for(self, ref: NodeRef): return self.evaluation.for_ref(ref)
@@ -118,36 +86,19 @@ class EFOSService:
             failed: set[tuple[str, str]] = set()
             for _ in range(12):
                 plan = reconcile_plan(snapshot, evaluation)
-                # Only Task status is reconciled automatically. Project
-                # resolution is a user-confirmed action, so an eligible
-                # Project must never be transitioned by this loop.
                 if not plan.task_targets: break
                 applied = False
                 for task_id, target in plan.task_targets.items():
                     if ("task", task_id) in failed: continue
                     task = snapshot.tasks[task_id]
-                    try:
-                        self.repo.transition_task(
-                            task_id,
-                            target,
-                            expected=task.current_state,
-                            reason="derived status",
-                        )
+                    try: self.repo.transition_task(task_id, target, expected=task.current_state, reason="derived status")
                     except (ValidationError, NotFoundError) as exc:
                         failed.add(("task", task_id))
                         self._log_blocked("task", task_id, task.name, target.value, exc)
                         continue
                     applied = True
                     self._blocked_logged.discard(("task", task_id))
-                    changes.append(
-                        StateChange(
-                            NodeKind.TASK,
-                            task_id,
-                            task.name,
-                            task.current_state.value,
-                            target.value,
-                        )
-                    )
+                    changes.append(StateChange(NodeKind.TASK, task_id, task.name, task.current_state.value, target.value))
                 if not applied: break
                 snapshot = self.repo.snapshot()
                 evaluation = evaluate_workspace(snapshot)
@@ -164,9 +115,7 @@ class EFOSService:
 
     def refresh(self) -> WorkspaceView: return self.load_view(reconcile=True)
 
-    def _log_blocked(
-        self, kind: str, object_id: str, name: str, target: str, exc: Exception
-    ) -> None:
+    def _log_blocked(self, kind: str, object_id: str, name: str, target: str, exc: Exception) -> None:
         key = (kind, object_id)
         if key in self._blocked_logged: return
         try:
@@ -181,13 +130,7 @@ class EFOSService:
         except Exception: pass
 
     # ---------------------------------------------------------------- creates
-    def create_task(
-        self,
-        name: str,
-        *,
-        start: datetime | None = None,
-        end: datetime | None = None,
-    ) -> str:
+    def create_task(self, name: str, *, start: datetime | None = None, end: datetime | None = None) -> str:
         task_id = self.repo.create_task(name, start=start, end=end)
         self.load_view()
         return task_id
@@ -197,9 +140,7 @@ class EFOSService:
         self.load_view()
         return project_id
 
-    def create_condition(
-        self, display_name: str, *, evaluation_state: bool | None = None
-    ) -> str:
+    def create_condition(self, display_name: str, *, evaluation_state: bool | None = None) -> str:
         condition_id = self.repo.create_condition(display_name, evaluation_state=evaluation_state)
         self.load_view()
         return condition_id
@@ -243,8 +184,6 @@ class EFOSService:
         if task.current_state is TaskState.COMPLETED: raise ConflictError("The task is already completed.")
         if task.current_state is TaskState.DEFERRED:
             if task.is_recurring:
-                # Deferred → Completed is the recorded-outcome correction of a
-                # recurring execution inside its seven-day retention period.
                 self.correct_execution(task_id, now=now)
                 return
             raise ConflictError(
@@ -260,17 +199,12 @@ class EFOSService:
         if not view.evaluation.task_status(task_id).ready:
             raise ConflictError("The status barrier is unresolved; completion is locked.")
         if task.is_recurring and task.scheduled_start is not None and now < task.scheduled_start:
-            raise ConflictError(
-                "A recurring Task cannot be completed before its scheduled start time."
-            )
+            raise ConflictError("A recurring Task cannot be completed before its scheduled start time.")
         if (
             task.is_recurring
             and task.scheduled_end is not None
             and now >= task.scheduled_end + GRACE_PERIOD
         ):
-            # The fixed grace period has elapsed; a completion arriving before
-            # the next scheduler pulse cannot succeed. Apply the required
-            # automatic deferral and succession immediately.
             self.repo.terminate_recurring_task(
                 task_id,
                 TaskState.DEFERRED,
@@ -285,11 +219,7 @@ class EFOSService:
             )
         validate_task_transition(task.current_state, TaskState.COMPLETED)
         if task.is_recurring:
-            # Completion terminates the current execution and creates the next
-            # scheduled execution in the same transaction.
-            self.repo.terminate_recurring_task(
-                task_id, TaskState.COMPLETED, reason="completed", now=now
-            )
+            self.repo.terminate_recurring_task(task_id, TaskState.COMPLETED, reason="completed", now=now)
         else: self.repo.transition_task(task_id, TaskState.COMPLETED, expected=task.current_state, reason="completed")
         self.load_view()
 
@@ -300,10 +230,8 @@ class EFOSService:
         if not task: raise NotFoundError("The task no longer exists.")
         if not task.current_state.is_active: raise ConflictError("Only active tasks can be deferred.")
         validate_task_transition(task.current_state, TaskState.DEFERRED)
-        if task.is_recurring:
-            self.repo.terminate_recurring_task(task_id, TaskState.DEFERRED, reason="deferred", now=now)
-        else:
-            self.repo.transition_task(task_id, TaskState.DEFERRED, expected=task.current_state, reason="deferred")
+        if task.is_recurring: self.repo.terminate_recurring_task(task_id, TaskState.DEFERRED, reason="deferred", now=now)
+        else: self.repo.transition_task(task_id, TaskState.DEFERRED, expected=task.current_state, reason="deferred")
         self.load_view()
 
     def correct_execution(self, task_id: str, *, now: datetime | None = None) -> None:
@@ -357,8 +285,7 @@ class EFOSService:
         self.repo.transition_project(project_id, ProjectState.STALLED, expected=project.current_state, reason="stalled")
         self.load_view()
 
-    def reactivate_project(self, project_id: str) -> None:
-        self._project_to_active(project_id, ProjectState.STALLED, "reactivated")
+    def reactivate_project(self, project_id: str) -> None: self._project_to_active(project_id, ProjectState.STALLED, "reactivated")
 
     def reopen_project(self, project_id: str) -> None:
         view = self.load_view(reconcile=False)
@@ -405,8 +332,7 @@ class EFOSService:
         self.load_view()
 
     def _ensure_resolution_candidate(self, view: WorkspaceView, project: Project) -> None:
-        if project.current_state is not ProjectState.ACTIVE:
-            raise ConflictError("Only active projects can be confirmed or declined.")
+        if project.current_state is not ProjectState.ACTIVE: raise ConflictError("Only active projects can be confirmed or declined.")
         if project.resolution_conditions_unknown: raise ConflictError("This project has no defined resolution requirements.")
         if not view.evaluation.project_status(project.id).ready:
             raise ConflictError(
@@ -426,8 +352,7 @@ class EFOSService:
     def connect(self, source: NodeRef, target: NodeRef) -> EdgeKind:
         view = self.load_view(reconcile=False)
         kind = validate_connection(view.snapshot, source, target)
-        if kind is EdgeKind.PRECONDITION:
-            inserted = self.repo.add_precondition(target.kind, target.id, source.id)
+        if kind is EdgeKind.PRECONDITION: inserted = self.repo.add_precondition(target.kind, target.id, source.id)
         else: inserted = self.repo.add_prerequisite(target.kind, target.id, source)
         if not inserted: raise ConflictError("That dependency is already attached.")
         self.load_view()
@@ -436,11 +361,9 @@ class EFOSService:
     def disconnect(self, edge: Edge) -> None:
         view = self.load_view(reconcile=False)
         self._ensure_target_editable(view, edge.target)
-        if edge.kind is EdgeKind.PRECONDITION:
-            removed = self.repo.remove_precondition(edge.target.kind, edge.target.id, edge.source.id)
+        if edge.kind is EdgeKind.PRECONDITION: removed = self.repo.remove_precondition(edge.target.kind, edge.target.id, edge.source.id)
         else: removed = self.repo.remove_prerequisite(edge.target.kind, edge.target.id, edge.source)
         if not removed: raise NotFoundError("That dependency no longer exists.")
-        # Full deterministic cascade: every downstream node is re-evaluated.
         self.load_view()
 
     def remove_precondition(self, target_kind: NodeKind, target_id: str, condition_id: str) -> None:
@@ -492,8 +415,7 @@ class EFOSService:
     def delete_note(self, ref: NodeRef) -> None: self.repo.delete_note(ref.kind, ref.id)
 
     # ------------------------------------------------------------- recurrence
-    def get_series(self, task_id: str) -> RecurrenceSeries | None:
-        return self.repo.get_series(task_id)
+    def get_series(self, task_id: str) -> RecurrenceSeries | None: return self.repo.get_series(task_id)
 
     def get_rule(self, task_id: str) -> RecurrenceSeries | None:
         """The Recurrence Series view attached to an execution Task."""
@@ -530,8 +452,6 @@ class EFOSService:
             end_minute=end_minute,
             now=now,
         )
-        # Normalize immediately: a Series configured with a past occurrence may
-        # already be past its grace period.
         self.reconcile_recurrence(now)
         self.load_view()
         return series_id
@@ -615,7 +535,6 @@ class EFOSService:
         self.repo.save_task_availability(task_id, windows)
         self.load_view()
 
-    # ---------------------------------------------------------------- deadlines
     def save_task_deadline(self, task_id: str, deadline: Deadline | None) -> None:
         """Persist (or clear) an informational Deadline for a Task.
 
@@ -664,8 +583,6 @@ class EFOSService:
                     target=NodeRef(NodeKind.TASK, task.id),
                 )
             )
-        # Deadlines are all-day markers, never scheduled blocks. Only Active
-        # entities' Deadlines are returned; stored metadata is never erased.
         items.extend(self.repo.deadlines_between(start, end))
         items.extend(self.repo.calendar_events_between(start, end))
         items.sort(key=lambda item: (item.start, item.title.casefold()))
@@ -674,11 +591,9 @@ class EFOSService:
     # --------------------------------------------------------------- calendar
     def calendar_sync_state(self) -> SyncState: return self.calendar.sync_state()
 
-    def sync_calendar(self, *, force_full: bool = False) -> SyncState:
-        return self.calendar.sync(force_full=force_full)
+    def sync_calendar(self, *, force_full: bool = False) -> SyncState: return self.calendar.sync(force_full=force_full)
 
-    def connect_calendar(self, on_auth_url: Any = None) -> SyncState:
-        return self.calendar.connect(on_auth_url=on_auth_url)
+    def connect_calendar(self, on_auth_url: Any = None) -> SyncState: return self.calendar.connect(on_auth_url=on_auth_url)
 
     def disconnect_calendar(self) -> None: self.calendar.disconnect()
 
@@ -695,8 +610,7 @@ class EFOSService:
         role: str,
         content: str,
         metadata: dict[str, Any] | None = None,
-    ) -> str:
-        return self.repo.append_message(thread_id, role, content, metadata)
+    ) -> str: return self.repo.append_message(thread_id, role, content, metadata)
 
     def delete_thread(self, thread_id: str) -> None: self.repo.delete_thread(thread_id)
 
@@ -714,8 +628,7 @@ class EFOSService:
         label: str,
         prompt: str,
         favorite: bool | None = None,
-    ) -> None:
-        self.repo.update_custom_query(query_id, label=label, prompt=prompt, favorite=favorite)
+    ) -> None: self.repo.update_custom_query(query_id, label=label, prompt=prompt, favorite=favorite)
 
     def delete_custom_query(self, query_id: str) -> None: self.repo.delete_custom_query(query_id)
 
@@ -768,11 +681,8 @@ class EFOSService:
             "context_chars": len(self.rag_context(view)),
         }
 
-    def find_task(self, view: WorkspaceView, task_id: str) -> Task | None:
-        return view.snapshot.tasks.get(task_id)
+    def find_task(self, view: WorkspaceView, task_id: str) -> Task | None: return view.snapshot.tasks.get(task_id)
 
-    def find_project(self, view: WorkspaceView, project_id: str) -> Project | None:
-        return view.snapshot.projects.get(project_id)
+    def find_project(self, view: WorkspaceView, project_id: str) -> Project | None: return view.snapshot.projects.get(project_id)
 
-    def find_condition(self, view: WorkspaceView, condition_id: str) -> Condition | None:
-        return view.snapshot.conditions.get(condition_id)
+    def find_condition(self, view: WorkspaceView, condition_id: str) -> Condition | None: return view.snapshot.conditions.get(condition_id)

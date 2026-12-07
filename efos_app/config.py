@@ -226,20 +226,9 @@ class AppConfig:
         admin_user = runtime.get("admin_user") or value("EFOS_ADMIN_USER", "postgres")
         admin_password = value("EFOS_ADMIN_PASSWORD")
 
-        return cls(
-            env_path=env_path,
-            db_host=host,
-            db_port=port,
-            db_user=user,
-            db_name=database,
-            db_password=password,
-            admin_user=admin_user,
-            admin_password=admin_password,
-            deepseek_api_key=value("DEEPSEEK_API_KEY"),
-            deepseek_base_url=value("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/"),
-            deepseek_model=value("DEEPSEEK_MODEL", "deepseek-chat"),
-            google_client_id=value("EFOS_GOOGLE_CLIENT_ID"),
-            google_client_secret=value("EFOS_GOOGLE_CLIENT_SECRET"),
-            google_calendar_id=runtime.get("calendar_id")
-            or value("EFOS_GOOGLE_CALENDAR_ID"),
-        )
+        return cls(env_path=env_path, db_host=host, db_port=port, db_user=user, db_name=database, db_password=password,
+                   admin_user=admin_user, admin_password=admin_password, deepseek_api_key=value("DEEPSEEK_API_KEY"),
+                   deepseek_base_url=value("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/"),
+                   deepseek_model=value("DEEPSEEK_MODEL", "deepseek-chat"), google_client_id=value("EFOS_GOOGLE_CLIENT_ID"),
+                   google_client_secret=value("EFOS_GOOGLE_CLIENT_SECRET"),
+                   google_calendar_id=runtime.get("calendar_id") or value("EFOS_GOOGLE_CALENDAR_ID"))

@@ -1,33 +1,13 @@
 """Google Calendar-style four-view interface over local tasks and cached events."""
 from __future__ import annotations
-
 from datetime import date, datetime, time, timedelta
-
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen
-from PyQt6.QtWidgets import (
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                             QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from ..errors import EFOSError
-from ..formatting import (
-    fmt_datetime,
-    month_grid,
-    month_label,
-    week_bounds,
-    month_bounds,
-    day_bounds,
-    hour_label,
-)
+from ..formatting import fmt_datetime, month_grid, month_label, week_bounds, month_bounds, day_bounds, hour_label
 from ..models import CalendarItem, SyncState
 from ..service import EFOSService, WorkspaceView
 from ..workers import CalendarConnectWorker, CalendarSyncWorker
@@ -56,16 +36,11 @@ def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
             widget.hide()
             widget.setParent(None)
             widget.deleteLater()
-        elif child is not None:
-            _clear_layout(child)
+        elif child is not None: _clear_layout(child)
 
 def item_tone(item: CalendarItem) -> str:
-    if item.kind == "deadline":
-        # Deadlines use the Google Calendar all-day convention: a red marker at
-        # the top of the date, never a timed block.
-        return c("red")
-    if item.kind == "external":
-        return c("teal")
+    if item.kind == "deadline": return c("red")
+    if item.kind == "external": return c("teal")
     return state_color(item.state) if item.state else c("task")
 
 def item_time_text(item: CalendarItem) -> str:
@@ -98,8 +73,7 @@ class _ItemCanvas(QWidget):
         self._hits: list[tuple[QRectF, CalendarItem]] = []
         self.setMouseTracking(True)
 
-    def _register(self, rect: QRectF, item: CalendarItem) -> None:
-        self._hits.append((rect, item))
+    def _register(self, rect: QRectF, item: CalendarItem) -> None: self._hits.append((rect, item))
 
     def mouseDoubleClickEvent(self, event):  # type: ignore[no-untyped-def]
         point = event.position()
@@ -107,13 +81,9 @@ class _ItemCanvas(QWidget):
             if rect.contains(point):
                 target = item.target
                 if target is None and item.kind == "task":
-                    # Defensive fallback for callers that build a CalendarItem
-                    # without an explicit target.
                     from ..models import NodeKind, NodeRef
-
                     target = NodeRef(NodeKind.TASK, item.id)
-                if target is not None:
-                    self.open_requested.emit(target)
+                if target is not None: self.open_requested.emit(target)
                 event.accept()
                 return
         super().mouseDoubleClickEvent(event)
@@ -146,12 +116,8 @@ class DayCanvas(_ItemCanvas):
             painter.drawText(QRectF(0, y - 7, GUTTER - 8, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, hour_label(hour))
         painter.setPen(QPen(QColor(c("border")), 1))
         painter.drawLine(GUTTER, GRID_PAD, GUTTER, GRID_PAD + 24 * HOUR_HEIGHT)
-        # Crisp closing border at 24:00, with GRID_PAD of breathing room below.
         painter.setPen(QPen(QColor(c("border_hi")), 1))
-        painter.drawLine(
-            GUTTER, GRID_PAD + 24 * HOUR_HEIGHT, width, GRID_PAD + 24 * HOUR_HEIGHT
-        )
-
+        painter.drawLine(GUTTER, GRID_PAD + 24 * HOUR_HEIGHT, width, GRID_PAD + 24 * HOUR_HEIGHT)
         layout_items = _overlap_layout(self.items)
         for item, column, columns in layout_items:
             start = max(item.start, self.day)
@@ -160,12 +126,7 @@ class DayCanvas(_ItemCanvas):
             bottom = GRID_PAD + (end - self.day).total_seconds() / 3600 * HOUR_HEIGHT
             height = max(18.0, bottom - top)
             available = width - GUTTER - 8
-            rect = QRectF(
-                GUTTER + 4 + column * (available / columns),
-                top + 1,
-                max(20.0, available / columns - 4),
-                height - 2,
-            )
+            rect = QRectF(GUTTER + 4 + column * (available / columns), top + 1, max(20.0, available / columns - 4), height - 2)
             self._draw_item(painter, rect, item)
             self._register(rect, item)
 
@@ -177,25 +138,16 @@ class DayCanvas(_ItemCanvas):
         painter.drawLine(QPointF(rect.left() + 1, rect.top() + 4), QPointF(rect.left() + 1, rect.bottom() - 4))
         painter.setFont(QFont("Segoe UI", fs(8), QFont.Weight.DemiBold))
         painter.setPen(QColor(c("text")))
-        painter.drawText(
-            rect.adjusted(7, 3, -4, -2),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-            _elide(painter, item.title, rect.width() - 12),
-        )
+        painter.drawText(rect.adjusted(7, 3, -4, -2), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                         _elide(painter, item.title, rect.width() - 12))
         if rect.height() > 32:
             painter.setFont(QFont("Segoe UI", fs(7)))
             painter.setPen(QColor(c("muted")))
-            painter.drawText(
-                rect.adjusted(7, 16, -4, -2),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                f"{item.start:%H:%M} – {item.end:%H:%M}",
-            )
+            painter.drawText(rect.adjusted(7, 16, -4, -2), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                             f"{item.start:%H:%M} – {item.end:%H:%M}")
 
-def _overlap_layout(
-    items: list[CalendarItem],
-) -> list[tuple[CalendarItem, int, int]]:
-    if not items:
-        return []
+def _overlap_layout(items: list[CalendarItem]) -> list[tuple[CalendarItem, int, int]]:
+    if not items: return []
     ordered = sorted(items, key=lambda item: (item.start, item.end))
     columns_end: list[datetime] = []
     assigned: list[tuple[CalendarItem, int]] = []
@@ -271,12 +223,7 @@ class DayView(QWidget):
             self.allday_layout.addWidget(chip)
         self.allday_layout.addStretch(1)
         self.canvas.set_items(day, items)
-        QTimer.singleShot(
-            0,
-            lambda: self.scroll.verticalScrollBar().setValue(
-                8 * HOUR_HEIGHT - 20 + GRID_PAD
-            ),
-        )
+        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(8 * HOUR_HEIGHT - 20 + GRID_PAD))
 
     def _activate(self, event, ref) -> None:  # type: ignore[no-untyped-def]
         self.open_requested.emit(ref)
@@ -315,8 +262,7 @@ class WeekAllDayCanvas(_ItemCanvas):
                 if end < start_col:
                     row_ends[index] = end_col
                     break
-            else:
-                row_ends.append(end_col)
+            else: row_ends.append(end_col)
         return max(1, len(row_ends))
 
     def paintEvent(self, event):  # type: ignore[no-untyped-def]
@@ -336,19 +282,15 @@ class WeekAllDayCanvas(_ItemCanvas):
                     row = index
                     row_ends[index] = end_col
                     break
-            else:
-                row_ends.append(end_col)
+            else: row_ends.append(end_col)
             rect = QRectF(GUTTER + start_col * column_width + 2, 4 + row * 22, (end_col - start_col + 1) * column_width - 4, 18)
             painter.setPen(QPen(QColor(item_tone(item)), 1))
             painter.setBrush(item_fill(item))
             painter.drawRoundedRect(rect, 5, 5)
             painter.setFont(QFont("Segoe UI", fs(8), QFont.Weight.DemiBold))
             painter.setPen(QColor(c("red") if item.kind == "deadline" else c("text")))
-            painter.drawText(
-                rect.adjusted(6, 1, -4, -1),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                _elide(painter, item_text(item), rect.width() - 12),
-            )
+            painter.drawText(rect.adjusted(6, 1, -4, -1), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             _elide(painter, item_text(item), rect.width() - 12))
             self._register(rect, item)
 
 class WeekCanvas(_ItemCanvas):
@@ -382,11 +324,7 @@ class WeekCanvas(_ItemCanvas):
             painter.setPen(QPen(QColor(c("border")), 1))
             painter.drawLine(GUTTER, y, width, y)
             painter.setPen(QColor(c("faint")))
-            painter.drawText(
-                QRectF(0, y - 7, GUTTER - 8, 16),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                hour_label(hour),
-            )
+            painter.drawText(QRectF(0, y - 7, GUTTER - 8, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, hour_label(hour))
         today = datetime.now().date()
         for day_index in range(7):
             day_date = (self.week_start + timedelta(days=day_index)).date()
@@ -398,9 +336,7 @@ class WeekCanvas(_ItemCanvas):
                 highlight = QColor(c("accent"))
                 highlight.setAlphaF(0.06)
                 painter.setBrush(highlight)
-                painter.drawRect(
-                    QRectF(x, GRID_PAD, column_width, 24 * HOUR_HEIGHT)
-                )
+                painter.drawRect(QRectF(x, GRID_PAD, column_width, 24 * HOUR_HEIGHT))
         # Crisp closing border at 24:00 with GRID_PAD of breathing room below.
         painter.setPen(QPen(QColor(c("border_hi")), 1))
         painter.drawLine(GUTTER, grid_bottom, width, grid_bottom)
@@ -418,22 +354,15 @@ class WeekCanvas(_ItemCanvas):
                 top = GRID_PAD + (start - day).total_seconds() / 3600 * HOUR_HEIGHT
                 bottom = GRID_PAD + (end - day).total_seconds() / 3600 * HOUR_HEIGHT
                 available = column_width
-                rect = QRectF(
-                    GUTTER + day_index * column_width + 3 + column * (available / columns),
-                    top + 1,
-                    max(16.0, available / columns - 5),
-                    max(16.0, bottom - top - 2),
-                )
+                rect = QRectF(GUTTER + day_index * column_width + 3 + column * (available / columns),
+                              top + 1, max(16.0, available / columns - 5), max(16.0, bottom - top - 2))
                 painter.setPen(QPen(QColor(item_tone(item)), 1))
                 painter.setBrush(item_fill(item))
                 painter.drawRoundedRect(rect, 5, 5)
                 painter.setFont(QFont("Segoe UI", fs(7), QFont.Weight.DemiBold))
                 painter.setPen(QColor(c("text")))
-                painter.drawText(
-                    rect.adjusted(4, 2, -3, -2),
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                    _elide(painter, item.title, rect.width() - 7),
-                )
+                painter.drawText(rect.adjusted(4, 2, -3, -2), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                                 _elide(painter, item.title, rect.width() - 7))
                 self._register(rect, item)
 
 class WeekView(QWidget):
@@ -476,12 +405,7 @@ class WeekView(QWidget):
             self.header_layout.addWidget(label, 1)
         self.allday.set_items(week_start, items)
         self.canvas.set_items(week_start, items)
-        QTimer.singleShot(
-            0,
-            lambda: self.scroll.verticalScrollBar().setValue(
-                8 * HOUR_HEIGHT - 20 + GRID_PAD
-            ),
-        )
+        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(8 * HOUR_HEIGHT - 20 + GRID_PAD))
 
 class MonthCell(QFrame):
     open_requested = pyqtSignal(object)
@@ -495,14 +419,7 @@ class MonthCell(QFrame):
         self.layout_box.setContentsMargins(7, 5, 7, 5)
         self.layout_box.setSpacing(2)
 
-    def set_day(
-        self,
-        day: date,
-        items: list[CalendarItem],
-        *,
-        in_month: bool,
-        is_today: bool,
-    ) -> None:
+    def set_day(self, day: date, items: list[CalendarItem], *, in_month: bool, is_today: bool) -> None:
         _clear_layout(self.layout_box)
         self.setProperty("today", "true" if is_today else "false")
         self.style().unpolish(self)
@@ -655,10 +572,8 @@ class ScheduleView(QWidget):
                 row_layout = QHBoxLayout(row)
                 row_layout.setContentsMargins(4, 6, 4, 6)
                 row_layout.setSpacing(10)
-                if item.all_day:
-                    when_text = item_time_text(item) or "all-day"
-                else:
-                    when_text = f"{item.start.strftime('%H:%M')} – {item.end.strftime('%H:%M')}"
+                if item.all_day: when_text = item_time_text(item) or "all-day"
+                else: when_text = f"{item.start.strftime('%H:%M')} – {item.end.strftime('%H:%M')}"
                 when = QLabel(when_text)
                 when.setFixedWidth(96)
                 when.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
@@ -687,12 +602,9 @@ class ScheduleView(QWidget):
                 detail.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
                 text.addWidget(detail)
                 row_layout.addLayout(text, 1)
-                if item.kind == "deadline":
-                    badge_text, badge_tone = "DEADLINE", "red"
-                elif item.kind == "external":
-                    badge_text, badge_tone = "GOOGLE", "accent"
-                else:
-                    badge_text, badge_tone = "EFOS", "active"
+                if item.kind == "deadline": badge_text, badge_tone = "DEADLINE", "red"
+                elif item.kind == "external": badge_text, badge_tone = "GOOGLE", "accent"
+                else: badge_text, badge_tone = "EFOS", "active"
                 row_layout.addWidget(Badge(badge_text, badge_tone))
                 target = item.target
                 if target is not None:
@@ -793,20 +705,15 @@ class CalendarPage(QWidget):
         self.reload()
 
     def _navigate(self, direction: int) -> None:
-        if self.mode == "day":
-            self.anchor += timedelta(days=direction)
-        elif self.mode == "week":
-            self.anchor += timedelta(days=7 * direction)
+        if self.mode == "day": self.anchor += timedelta(days=direction)
+        elif self.mode == "week": self.anchor += timedelta(days=7 * direction)
         elif self.mode == "month":
             year = self.anchor.year
             month = self.anchor.month + direction
-            if month < 1:
-                year, month = year - 1, 12
-            elif month > 12:
-                year, month = year + 1, 1
+            if month < 1: year, month = year - 1, 12
+            elif month > 12: year, month = year + 1, 1
             self.anchor = self.anchor.replace(year=year, month=month, day=1)
-        else:
-            self.anchor += timedelta(days=30 * direction)
+        else: self.anchor += timedelta(days=30 * direction)
         self.reload()
 
     def _today(self) -> None:
@@ -831,28 +738,20 @@ class CalendarPage(QWidget):
         The check is deliberately best-effort: a failure here must never raise
         into the UI thread or interrupt page rendering.
         """
-        if self._sync_worker is not None or self._connect_worker is not None:
-            return
-        try:
-            state = self.service.calendar_sync_state()
-        except Exception:
-            return
-        if not state.connected:
-            return
+        if self._sync_worker is not None or self._connect_worker is not None: return
+        try: state = self.service.calendar_sync_state()
+        except Exception: return
+        if not state.connected: return
         if state.status == "ok" and state.last_sync_at is not None:
-            try:
-                age = datetime.now() - state.last_sync_at
-            except (TypeError, ValueError):
-                age = None
-            if age is not None and age < timedelta(minutes=5):
-                return
+            try: age = datetime.now() - state.last_sync_at
+            except (TypeError, ValueError): age = None
+            if age is not None and age < timedelta(minutes=5): return
         self.sync_now()
 
     def reload(self) -> None:
         start, end, label = self._range()
         self.range_label.setText(label)
-        try:
-            items = self.service.calendar_items(start, end)
+        try: items = self.service.calendar_items(start, end)
         except EFOSError as exc:
             self.toast_requested.emit(str(exc), "error")
             items = []
@@ -860,15 +759,12 @@ class CalendarPage(QWidget):
         self.stack.setCurrentIndex(index)
         self.prev_button.setEnabled(index != 3)
         self.next_button.setEnabled(index != 3)
-        if self.mode == "day":
-            self.day_view.set_data(self.anchor, items)
+        if self.mode == "day": self.day_view.set_data(self.anchor, items)
         elif self.mode == "week":
             week_start, _ = week_bounds(self.anchor)
             self.week_view.set_data(week_start, items)
-        elif self.mode == "month":
-            self.month_view.set_data(self.anchor, items)
-        else:
-            self.schedule_view.set_data(self.anchor, items)
+        elif self.mode == "month": self.month_view.set_data(self.anchor, items)
+        else: self.schedule_view.set_data(self.anchor, items)
 
     def _range(self) -> tuple[datetime, datetime, str]:
         if self.mode == "day":
@@ -882,25 +778,17 @@ class CalendarPage(QWidget):
             grid = month_grid(self.anchor)
             first = grid[0][0]
             last = grid[-1][-1]
-            return (
-                datetime.combine(first, time.min),
-                datetime.combine(last + timedelta(days=1), time.min),
-                month_label(self.anchor),
-            )
+            return (datetime.combine(first, time.min), datetime.combine(last + timedelta(days=1), time.min), month_label(self.anchor))
         start = self.anchor.replace(hour=0, minute=0, second=0, microsecond=0)
-        return (
-            start, start + timedelta(days=60),
-            f"Agenda · {start.strftime('%b %d')} – {(start + timedelta(days=60)).strftime('%b %d, %Y')}",
-        )
+        return (start, start + timedelta(days=60),
+                f"Agenda · {start.strftime('%b %d')} – {(start + timedelta(days=60)).strftime('%b %d, %Y')}")
 
     # ------------------------------------------------------------------- sync
     def _set_banner(self, text: str, tone: str = "warn") -> None:
         """Render the Calendar banner with a consistent tone-aware palette."""
-        styles = {
-            "ok": (c("green"), rgba("green", 0.06), rgba("green", 0.20)),
-            "warn": (c("amber"), rgba("amber", 0.08), rgba("amber", 0.24)),
-            "error": (c("red"), rgba("red", 0.08), rgba("red", 0.24)),
-        }
+        styles = {"ok": (c("green"), rgba("green", 0.06), rgba("green", 0.20)),
+                  "warn": (c("amber"), rgba("amber", 0.08), rgba("amber", 0.24)),
+                  "error": (c("red"), rgba("red", 0.08), rgba("red", 0.24))}
         foreground, background, border = styles.get(tone, styles["warn"])
         self.warning.setText(text)
         self.warning.setStyleSheet(
@@ -911,8 +799,7 @@ class CalendarPage(QWidget):
         self.warning.show()
 
     def _refresh_sync_state(self) -> None:
-        try:
-            self.sync_state = self.service.calendar_sync_state()
+        try: self.sync_state = self.service.calendar_sync_state()
         except EFOSError: self.sync_state = SyncState()
         state = self.sync_state
         if state.status == "ok" and state.last_sync_at is not None and state.connected:
@@ -1006,10 +893,8 @@ class CalendarPage(QWidget):
             import winreg
             for browser in ("chrome.exe", "msedge.exe", "firefox.exe"):
                 try:
-                    with winreg.OpenKey(
-                        winreg.HKEY_LOCAL_MACHINE,
-                        rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{browser}",
-                    ) as key:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                        rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{browser}") as key:
                         exe_path, _ = winreg.QueryValueEx(key, "")
                         if exe_path:
                             subprocess.Popen([exe_path, url])
@@ -1017,8 +902,7 @@ class CalendarPage(QWidget):
                 except OSError: continue
 
     def _connect_timed_out(self) -> None:
-        if self._connect_worker is None:
-            return
+        if self._connect_worker is None: return
         self._reset_connect_button()
         message = (
             "Google authorization is taking too long. Check your browser for the "
@@ -1049,9 +933,7 @@ class CalendarPage(QWidget):
         self._reset_connect_button()
         self.toast_requested.emit(message, "error")
         self._refresh_sync_state()
-        self._set_banner(
-            f"Google Calendar connection failed — {message}", "error"
-        )
+        self._set_banner(f"Google Calendar connection failed — {message}", "error")
 
     def _open_ref(self, ref) -> None:  # type: ignore[no-untyped-def]
         # Double-clicking a Task Deadline or a Project Deadline follows the
@@ -1061,11 +943,9 @@ class CalendarPage(QWidget):
     def _open_task(self, task_id: str) -> None:
         """Backward-compatible Task-only entry point."""
         from ..models import NodeKind, NodeRef
-
         self._open_ref(NodeRef(NodeKind.TASK, task_id))
 
     def shutdown(self) -> None:
         self._connect_watchdog.stop()
         for worker in (self._sync_worker, self._connect_worker):
-            if worker is not None and worker.isRunning():
-                worker.wait(1500)
+            if worker is not None and worker.isRunning(): worker.wait(1500)

@@ -3,16 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
-from PyQt6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QScrollArea,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from ..formatting import deadline_span, schedule_span, truncate
 from ..logic import active_deadlines, availability_summary, project_in_dashboard, ref_in_dashboard, task_in_dashboard
@@ -23,23 +14,8 @@ from .graph import LayoutStore
 from .icons import icon
 from .inspector import FlowGuideDrawer, InspectorPanel, TemporalDrawer
 from .theme import c, display_font, fs, rgba
-from .widgets import (
-    Badge,
-    Card,
-    ClickableRow,
-    Divider,
-    ElidedLabel,
-    IconButton,
-    InspectorSplitter,
-    MetricCard,
-    NewEntityButton,
-    PANE_GUTTER,
-    SectionHeader,
-    SegmentedControl,
-    LabeledPillToggle,
-    page_margins,
-    toolbar_row,
-)
+from .widgets import (Badge, Card, ClickableRow, Divider, ElidedLabel, IconButton, InspectorSplitter, MetricCard, NewEntityButton,
+                      PANE_GUTTER, SectionHeader, SegmentedControl, LabeledPillToggle, page_margins, toolbar_row)
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
     while layout.count():
@@ -103,7 +79,7 @@ class OverviewPage(QWidget):
         outer.addWidget(self.scroll)
         self.host = QWidget()
         self.content = QVBoxLayout(self.host)
-        self.content.setContentsMargins(26, 20, 26, 26)
+        self.content.setContentsMargins(24, 20, 24, 24)
         self.content.setSpacing(18)
         self.scroll.setWidget(self.host)
 
@@ -121,27 +97,20 @@ class OverviewPage(QWidget):
         projects = list(snapshot.projects.values())
         open_projects = [p for p in projects if p.current_state.is_open]
         stalled = [p for p in projects if p.current_state is ProjectState.STALLED]
-        scheduled = sorted(
-            (task for task in active if task.has_schedule),
-            key=lambda task: task.scheduled_start or datetime.max,
-        )
+        scheduled = sorted((task for task in active if task.has_schedule), key=lambda task: task.scheduled_start or datetime.max)
         # Applicable Deadlines: Active Tasks and Active (including Stalled)
         # Projects only. Closed entities keep their metadata but are excluded.
         deadlines = active_deadlines(snapshot)
         completed_tasks = sum(1 for task in snapshot.tasks.values() if task.current_state is TaskState.COMPLETED)
         resolved_projects = sum(1 for project in projects if project.current_state is ProjectState.RESOLVED)
         self.content.addWidget(
-            self._hero(
-                ready=len(ready),
-                active=len(active),
-                completed=completed_tasks,
-                resolved=resolved_projects,
-            )
+            self._hero(ready=len(ready), active=len(active), completed=completed_tasks, resolved=resolved_projects)
         )
         self.content.addLayout(self._metrics(view, ready, open_projects, stalled, deadlines))
         if not snapshot.tasks and not snapshot.projects and not snapshot.conditions:
             self.content.addWidget(self._empty())
             self.content.addStretch(1)
+            QTimer.singleShot(0, self._sync_scroll_margin)
             return
         grid = QHBoxLayout()
         grid.setSpacing(16)
@@ -157,6 +126,7 @@ class OverviewPage(QWidget):
         grid.addLayout(right, 2)
         self.content.addLayout(grid)
         self.content.addStretch(1)
+        QTimer.singleShot(0, self._sync_scroll_margin)
 
     # ------------------------------------------------------------------ hero
     def _hero(self, *, ready: int, active: int, completed: int, resolved: int) -> QWidget:
@@ -190,10 +160,7 @@ class OverviewPage(QWidget):
         left.addSpacing(6)
         stats = QHBoxLayout()
         stats.setSpacing(28)
-        for value, label, tone in (
-            (str(completed), "tasks completed", "task"),
-            (str(resolved), "projects resolved", "project"),
-        ):
+        for value, label, tone in ((str(completed), "tasks completed", "task"), (str(resolved), "projects resolved", "project")):
             block = QVBoxLayout()
             block.setSpacing(0)
             number = QLabel(value)
@@ -261,11 +228,7 @@ class OverviewPage(QWidget):
         action.setProperty("variant", "ghost")
         action.clicked.connect(self.open_dashboard)
         layout.addWidget(
-            SectionHeader(
-                "Ready now",
-                "Actionable items" if ready else "No actionable tasks right now.",
-                action,
-            )
+            SectionHeader("Ready now", "Actionable items" if ready else "No actionable tasks right now.", action)
         )
         layout.addWidget(Divider())
         if not ready:
@@ -275,11 +238,7 @@ class OverviewPage(QWidget):
             empty.setContentsMargins(4, 14, 4, 14)
             layout.addWidget(empty)
             return frame
-        for task in sorted(ready, key=lambda item: (
-                item.scheduled_start is None,
-                item.scheduled_start or datetime.max,
-                item.name.casefold(),
-            )):
+        for task in sorted(ready, key=lambda item: (item.scheduled_start is None, item.scheduled_start or datetime.max, item.name.casefold())):
             row = ClickableRow()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(10, 9, 8, 9)
@@ -359,7 +318,6 @@ class OverviewPage(QWidget):
             text.addWidget(when)
             row_layout.addLayout(text, 1)
             row_layout.addWidget(Badge(task.current_state.label, task.current_state.value))
-
             row.clicked.connect(lambda _=False, tid=task.id: self.open_node.emit(NodeRef(NodeKind.TASK, tid)))
             layout.addWidget(row)
         layout.addStretch(1)
@@ -547,6 +505,18 @@ class OverviewPage(QWidget):
         layout.addLayout(actions)
         return frame
 
+    def _sync_scroll_margin(self) -> None:
+        inset = max(0, self.scroll.width() - self.scroll.viewport().width())
+        self.content.setContentsMargins(24, 20, max(0, 24 - inset), 24)
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync_scroll_margin)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._sync_scroll_margin()
+
 class DashboardPage(QWidget):
     create_requested = pyqtSignal(object)
     open_node = pyqtSignal(object)
@@ -581,7 +551,6 @@ class DashboardPage(QWidget):
         root = QVBoxLayout(self)
         page_margins(root)
         root.setSpacing(12)
-
         self._syncing_toolbar = False
         self.toolbar, self.toolbar_layout = toolbar_row()
         self.toolbar_layout.setSpacing(0)
@@ -679,14 +648,7 @@ class DashboardPage(QWidget):
         self.help_button.setCheckable(True)
         self.help_button.clicked.connect(self._toggle_flow_guide)
 
-        for button in (
-            self.align_button,
-            self.layout_button,
-            self.fit_button,
-            self.zoom_out_button,
-            self.zoom_in_button,
-            self.help_button,
-        ):
+        for button in (self.align_button, self.layout_button, self.fit_button, self.zoom_out_button, self.zoom_in_button, self.help_button):
             layout.addWidget(button)
         return holder
 
@@ -793,23 +755,6 @@ class DashboardPage(QWidget):
         self.flow_guide.move(x, y)
         if self.flow_guide.isVisible(): self.flow_guide.raise_()
 
-    # ----------------------------------------------------------------- events
-    def showEvent(self, event) -> None:  # type: ignore[override]
-        super().showEvent(event)
-        # A rebuild or a page switch can land here with a stale toolbar; always
-        # mirror the visible tab's controls whenever the Dashboard is shown.
-        self._sync_toolbar()
-        # The splitters apply their remembered Inspector width on their own
-        # show events, so re-align once the layout has settled.
-        QTimer.singleShot(0, self._sync_toolbar_geometry)
-        QTimer.singleShot(0, self._position_manage_drawer)
-
-    def resizeEvent(self, event) -> None:  # type: ignore[override]
-        super().resizeEvent(event)
-        self._sync_toolbar_geometry()
-        self._position_manage_drawer()
-        self._position_flow_guide()
-
     # ---------------------------------------------------------------- manage
     def _build_manage(self) -> QWidget:
         page = QWidget()
@@ -859,8 +804,7 @@ class DashboardPage(QWidget):
         """The Manage selection, kept as the Dashboard's canonical selection."""
         return self.manage_ref
 
-    def _sync_link_toggle(self) -> None:
-        self.link_toggle.setChecked(self.linked_selection, emit=False)
+    def _sync_link_toggle(self) -> None: self.link_toggle.setChecked(self.linked_selection, emit=False)
 
     def set_linked_selection(self, linked: bool, *, adopt: bool = True) -> None:
         """Switch between Linked and Unlinked selection without persisting it."""
@@ -884,8 +828,7 @@ class DashboardPage(QWidget):
             if flow:
                 self.flow_ref = ref
                 self.flow.apply_selection(ref)
-        finally:
-            self._syncing_selection = False
+        finally: self._syncing_selection = False
 
     def _clear_selection(self) -> None:
         self._syncing_selection = True
@@ -894,8 +837,7 @@ class DashboardPage(QWidget):
             self.flow_ref = None
             self.manage_inspector.set_ref(None, self.view)
             self.flow.apply_selection(None)
-        finally:
-            self._syncing_selection = False
+        finally: self._syncing_selection = False
 
     def _on_flow_selection(self, ref) -> None:  # type: ignore[no-untyped-def]
         """Mirror a Flow canvas selection into Manage when Linked."""
@@ -932,20 +874,16 @@ class DashboardPage(QWidget):
             self.flow.apply_selection(ref)
             return
         # Unlinked: each surface keeps its own selection independently.
-        if self.manage_ref is None:
-            self.manage_inspector.set_ref(None, view)
+        if self.manage_ref is None: self.manage_inspector.set_ref(None, view)
         elif not in_dashboard(self.manage_ref):
             self.manage_ref = None
             self.manage_inspector.set_ref(None, view)
-        else:
-            self.manage_inspector.set_ref(self.manage_ref, view)
-        if self.flow_ref is None:
-            self.flow.inspector.set_ref(None, view)
+        else: self.manage_inspector.set_ref(self.manage_ref, view)
+        if self.flow_ref is None: self.flow.inspector.set_ref(None, view)
         elif not in_dashboard(self.flow_ref):
             self.flow_ref = None
             self.flow.apply_selection(None)
-        else:
-            self.flow.apply_selection(self.flow_ref)
+        else: self.flow.apply_selection(self.flow_ref)
 
     def _populate_manage(self) -> None:
         if self.view is None: return
@@ -965,13 +903,7 @@ class DashboardPage(QWidget):
                 "Tasks",
                 f"{len(active_tasks)} active · completed and deferred records live in the Registry",
                 [
-                    self._record_row(
-                        NodeRef(NodeKind.TASK, task.id),
-                        task.name,
-                        "task",
-                        task.current_state.value,
-                        self._task_meta(task),
-                    )
+                    self._record_row(NodeRef(NodeKind.TASK, task.id), task.name, "task", task.current_state.value, self._task_meta(task))
                     for task in active_tasks
                 ],
                 empty="No active tasks.",
@@ -1061,7 +993,6 @@ class DashboardPage(QWidget):
         layout.addLayout(text, 1)
         if ref.kind is NodeKind.CONDITION:
             from ..logic import condition_truth_label
-
             label = condition_truth_label(state)
             tone = "true" if state is True else ("false" if state is False else "unknown")
             layout.addWidget(Badge(label, tone))
@@ -1108,18 +1039,15 @@ class DashboardPage(QWidget):
             return
         self.manage_ref = ref
         self.show_manage()
-        if self.linked_selection:
-            self._apply_selection(ref, manage=True, flow=True)
-        else:
-            self._apply_selection(ref, manage=True, flow=False)
+        if self.linked_selection: self._apply_selection(ref, manage=True, flow=True)
+        else: self._apply_selection(ref, manage=True, flow=False)
 
     def select_flow(self, ref: NodeRef) -> bool:
         self.show_flow()
         if self.view is None or not self.view.snapshot.exists(ref): return False
         if not self.flow.apply_selection(ref): return False
         self.flow_ref = ref
-        if self.linked_selection:
-            self._apply_selection(ref, manage=True, flow=False)
+        if self.linked_selection: self._apply_selection(ref, manage=True, flow=False)
         return True
 
     def _flow_mutated(self, message: str) -> None: self.mutated.emit(message)
@@ -1132,3 +1060,15 @@ class DashboardPage(QWidget):
     def shutdown(self) -> None:
         self.manage_inspector.commit_note(announce=False)
         self.flow.shutdown()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._sync_toolbar()
+        QTimer.singleShot(0, self._sync_toolbar_geometry)
+        QTimer.singleShot(0, self._position_manage_drawer)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._sync_toolbar_geometry()
+        self._position_manage_drawer()
+        self._position_flow_guide()

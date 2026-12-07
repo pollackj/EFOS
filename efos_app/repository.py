@@ -13,49 +13,23 @@ from psycopg2 import errors as pg_errors
 from psycopg2.extras import Json
 from .db import Database
 from .errors import ConflictError, NotFoundError, ValidationError
-from .logic import (
-    GRACE_PERIOD,
-    RETENTION_PERIOD,
-    availability_summary,
-    next_occurrence,
-    normalize_availability_windows,
-    occurrence_end,
-)
-from .models import (
-    AvailabilityWindow,
-    CalendarItem,
-    ChatMessage,
-    ChatThread,
-    Condition,
-    ConnectionStatus,
-    CustomQuery,
-    Deadline,
-    NodeKind,
-    NodeRef,
-    Project,
-    ProjectState,
-    RecurrenceFrequency,
-    RecurrenceSeries,
-    SyncState,
-    Task,
-    TaskState,
-    WorkspaceSnapshot,
-)
+from .logic import GRACE_PERIOD, RETENTION_PERIOD, availability_summary, next_occurrence, normalize_availability_windows, occurrence_end
+
+from .models import (AvailabilityWindow, CalendarItem, ChatMessage, ChatThread, Condition, ConnectionStatus,
+                     CustomQuery, Deadline, NodeKind, NodeRef, Project, ProjectState, RecurrenceFrequency,
+                     RecurrenceSeries, SyncState, Task, TaskState, WorkspaceSnapshot)
 
 log = logging.getLogger(__name__)
 
 MAX_ASSISTANT_THREADS = 256
 
-_JUNCTION = {
-    NodeKind.TASK: ("task_notes", "task_id", "public.tasks"),
-    NodeKind.PROJECT: ("project_notes", "project_id", "public.projects"),
-    NodeKind.CONDITION: ("condition_notes", "condition_id", "public.conditions"),
-}
+_JUNCTION = {NodeKind.TASK: ("task_notes", "task_id", "public.tasks"),
+             NodeKind.PROJECT: ("project_notes", "project_id", "public.projects"),
+             NodeKind.CONDITION: ("condition_notes", "condition_id", "public.conditions")}
 
 def as_uuid(value: str, label: str = "identifier") -> str:
     try: return str(UUID(str(value)))
-    except (ValueError, AttributeError, TypeError) as exc:
-        raise ValidationError(f"Invalid {label}: expected a UUID.") from exc
+    except (ValueError, AttributeError, TypeError) as exc: raise ValidationError(f"Invalid {label}: expected a UUID.") from exc
 
 def clean_name(value: str, *, label: str = "Name") -> str:
     text = (value or "").strip()
@@ -68,9 +42,7 @@ def _naive_local(value: datetime | None) -> datetime | None:
     if value.tzinfo is not None: value = value.astimezone().replace(tzinfo=None)
     return value.replace(microsecond=0)
 
-def _schedule(
-    start: datetime | None, end: datetime | None
-) -> tuple[datetime | None, datetime | None]:
+def _schedule(start: datetime | None, end: datetime | None) -> tuple[datetime | None, datetime | None]:
     if start is None and end is None: return None, None
     if start is None or end is None: raise ValidationError("A schedule requires both a start and an end time.")
     start = _naive_local(start)
@@ -156,53 +128,25 @@ def _deadline_storage(deadline: Deadline | None) -> tuple[date | None, time | No
     return deadline.on_date, deadline.at_time
 
 
-def _task_from_row(
-    row: dict[str, Any],
-    rule: RecurrenceSeries | None = None,
-    availability: Iterable[AvailabilityWindow] | None = None,
-) -> Task:
-    return Task(
-        id=str(row["id"]),
-        name=row["name"],
-        is_recurring=rule is not None,
-        current_state=TaskState(row["current_state"]),
-        previous_state=TaskState(row["previous_state"]) if row["previous_state"] else None,
-        created_at=row["created_at"],
-        scheduled_start=row["scheduled_start"],
-        scheduled_end=row["scheduled_end"],
-        recurrence=rule,
-        recurrence_finalize_at=row["recurrence_finalize_at"],
-        availability=list(availability or []),
-        deadline=_deadline_from_row(row),
-    )
+def _task_from_row(row: dict[str, Any], rule: RecurrenceSeries | None = None,
+                   availability: Iterable[AvailabilityWindow] | None = None) -> Task:
+    return Task(id=str(row["id"]), name=row["name"], is_recurring=rule is not None, current_state=TaskState(row["current_state"]),
+                previous_state=TaskState(row["previous_state"]) if row["previous_state"] else None, created_at=row["created_at"],
+                scheduled_start=row["scheduled_start"], scheduled_end=row["scheduled_end"], recurrence=rule,
+                recurrence_finalize_at=row["recurrence_finalize_at"], availability=list(availability or []), deadline=_deadline_from_row(row))
 
 def _project_from_row(row: dict[str, Any]) -> Project:
-    return Project(
-        id=str(row["id"]),
-        name=row["name"],
-        current_state=ProjectState(row["current_state"]),
-        previous_state=ProjectState(row["previous_state"]) if row["previous_state"] else None,
-        resolution_conditions_unknown=bool(row["resolution_conditions_unknown"]),
-        created_at=row["created_at"],
-        deadline=_deadline_from_row(row),
-    )
+    return Project(id=str(row["id"]), name=row["name"], current_state=ProjectState(row["current_state"]),
+                   previous_state=ProjectState(row["previous_state"]) if row["previous_state"] else None,
+                   resolution_conditions_unknown=bool(row["resolution_conditions_unknown"]),
+                   created_at=row["created_at"], deadline=_deadline_from_row(row))
 
 def _condition_from_row(row: dict[str, Any]) -> Condition:
-    return Condition(
-        id=str(row["id"]),
-        display_name=row["display_name"],
-        evaluation_state=row["evaluation_state"],
-        created_at=row["created_at"],
-    )
+    return Condition(id=str(row["id"]), display_name=row["display_name"],
+                     evaluation_state=row["evaluation_state"], created_at=row["created_at"])
 
-def _insert_event(
-    cur: Any,
-    event_type: str,
-    entity_type: str | None,
-    entity_id: str | None,
-    summary: str,
-    details: dict[str, Any] | None = None,
-) -> None:
+def _insert_event(cur: Any, event_type: str, entity_type: str | None, entity_id: str | None,
+                  summary: str, details: dict[str, Any] | None = None) -> None:
     cur.execute(
         """
         INSERT INTO public.events
@@ -327,9 +271,7 @@ def _materialized_deadline(series: RecurrenceSeries, occurrence: datetime) -> De
     on_date = occurrence.date() + timedelta(days=int(series.template_deadline_offset_days))
     return Deadline(on_date, series.template_deadline_time)
 
-def _refresh_next_occurrence(
-    cur: Any, series_id: str, base: datetime
-) -> datetime | None:
+def _refresh_next_occurrence(cur: Any, series_id: str, base: datetime) -> datetime | None:
     """Recompute the Series' candidate successor occurrence after a rule or
     template window change. ``base`` is the current execution's occurrence."""
     cur.execute("SELECT * FROM public.recurrence_series WHERE id = %s::uuid", (series_id,))
@@ -388,14 +330,9 @@ def _insert_execution(cur: Any, series: RecurrenceSeries, occurrence: datetime) 
         VALUES (%s, 'ready'::public.task_state, NULL, %s, %s, %s::uuid, %s, %s)
         RETURNING id
         """,
-        (
-            series.template_name,
-            occurrence,
-            end,
-            series.id,
-            deadline.on_date if deadline else None,
-            deadline.at_time if deadline else None,
-        ),
+        (series.template_name, occurrence, end, series.id,
+         deadline.on_date if deadline else None,
+         deadline.at_time if deadline else None),
     )
     task_id = str(cur.fetchone()[0])
     _apply_template_to_task(cur, task_id, series)
@@ -405,13 +342,9 @@ def _insert_execution(cur: Any, series: RecurrenceSeries, occurrence: datetime) 
         "task",
         task_id,
         f"Recurring execution created: {series.template_name}",
-        {
-            "series_id": series.id,
-            "occurrence": occurrence.isoformat(),
-            "scheduled_end": end.isoformat(),
-            "deadline": deadline.on_date.isoformat() if deadline else None,
-            "deadline_time": deadline.at_time.isoformat() if deadline and deadline.at_time else None,
-        },
+        {"series_id": series.id, "occurrence": occurrence.isoformat(), "scheduled_end": end.isoformat(),
+         "deadline": deadline.on_date.isoformat() if deadline else None,
+         "deadline_time": deadline.at_time.isoformat() if deadline and deadline.at_time else None},
     )
     return task_id
 
@@ -430,14 +363,8 @@ def _end_series(cur: Any, series: RecurrenceSeries, reason: str, now: datetime) 
         "recurrence_series",
         series.id,
         f"Recurrence Series ended: {series.template_name}",
-        {
-            "series_id": series.id,
-            "reason": reason,
-            "occurrences_created": series.occurrences_created,
-            "completed_count": series.completed_count,
-            "deferred_count": series.deferred_count,
-            "ended_at": now.isoformat(),
-        },
+        {"series_id": series.id, "reason": reason, "occurrences_created": series.occurrences_created,
+         "completed_count": series.completed_count, "deferred_count": series.deferred_count, "ended_at": now.isoformat()},
     )
 
 def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: datetime) -> str | None:
@@ -468,11 +395,6 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
             duration = (base_row[1] - base_row[0]) if (base_row and base_row[0] and base_row[1]) else timedelta(hours=1)
             candidate = next_occurrence(series, max(now - GRACE_PERIOD - duration, base))
         else:
-            # Skip every occurrence whose four-hour grace period has already
-            # expired while EFOS was closed. Occurrences still inside their
-            # grace window remain applicable and are created normally. No Tasks
-            # are created retroactively for missed occurrences; historical gaps
-            # are intentional.
             while candidate is not None and occurrence_end(series, candidate) + GRACE_PERIOD <= now:
                 candidate = next_occurrence(series, candidate)
     if candidate is None or (series.until_date is not None and candidate > series.until_date):
@@ -481,8 +403,7 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
 
     successor = _insert_execution(cur, series, candidate)
     following = next_occurrence(series, candidate)
-    if following is not None and series.until_date is not None and following > series.until_date:
-        following = None
+    if following is not None and series.until_date is not None and following > series.until_date: following = None
     cur.execute(
         """
         UPDATE public.recurrence_series
@@ -495,18 +416,8 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
     )
     return successor
 
-def _terminate_execution(
-    cur: Any,
-    *,
-    task_id: str,
-    name: str,
-    previous_state: str,
-    target: TaskState,
-    reason: str,
-    now: datetime,
-    series_id: str,
-    extra_event: tuple[str, str, dict[str, Any]] | None = None,
-) -> str | None:
+def _terminate_execution(cur: Any, *, task_id: str, name: str, previous_state: str, target: TaskState, reason: str,
+                         now: datetime, series_id: str, extra_event: tuple[str, str, dict[str, Any]] | None = None) -> str | None:
     """Transition one current recurring execution and initiate succession."""
     finalize_at = now + RETENTION_PERIOD
     cur.execute(
@@ -521,12 +432,7 @@ def _terminate_execution(
         "task",
         task_id,
         f"{name}: {previous_state} → {target.value}",
-        {
-            "previous": str(previous_state),
-            "current": target.value,
-            "reason": reason,
-            "retention_until": finalize_at.isoformat(),
-        },
+        {"previous": str(previous_state), "current": target.value, "reason": reason, "retention_until": finalize_at.isoformat()},
     )
     if extra_event is not None:
         event_type, summary, details = extra_event
@@ -654,9 +560,7 @@ class Repository:
 
     def save_note(self, kind: NodeKind, entity_id: str, content: str) -> None:
         content = content or ""
-        if not content.strip():
-            # Empty edits never overwrite or delete historical content.
-            return
+        if not content.strip(): return
         table, column, _ = _JUNCTION[kind]
         entity_id = as_uuid(entity_id, f"{kind.value} id")
         with self.db.connection() as conn:
@@ -674,14 +578,8 @@ class Repository:
                         "VALUES (%s::uuid, %s::uuid)",
                         (entity_id, note_id),
                     )
-                _insert_event(
-                    cur,
-                    "note.saved",
-                    kind.value,
-                    entity_id,
-                    f"Note saved for {kind.value}",
-                    {"length": len(content)},
-                )
+                _insert_event(cur, "note.saved", kind.value, entity_id,
+                              f"Note saved for {kind.value}", {"length": len(content)})
                 if kind is NodeKind.TASK: _sync_current_template(cur, entity_id)
 
     def delete_note(self, kind: NodeKind, entity_id: str) -> None:
@@ -695,14 +593,7 @@ class Repository:
                 note_id = str(row[0])
                 cur.execute(f"DELETE FROM public.{table} WHERE {column} = %s::uuid", (entity_id,))
                 cur.execute("DELETE FROM public.notes WHERE id = %s::uuid", (note_id,))
-                _insert_event(
-                    cur,
-                    "note.deleted",
-                    kind.value,
-                    entity_id,
-                    f"Note deleted for {kind.value}",
-                    {"note_id": note_id},
-                )
+                _insert_event(cur, "note.deleted", kind.value, entity_id, f"Note deleted for {kind.value}", {"note_id": note_id})
                 if kind is NodeKind.TASK: _sync_current_template(cur, entity_id)
 
     def note_summary(self) -> dict[str, int]:
@@ -710,14 +601,8 @@ class Repository:
         return {"notes": int(rows[0]["n"]) if rows else 0}
 
     # ------------------------------------------------------------------ events
-    def append_event(
-        self,
-        event_type: str,
-        entity_type: str | None,
-        entity_id: str | None,
-        summary: str,
-        details: dict[str, Any] | None = None,
-    ) -> None:
+    def append_event(self, event_type: str, entity_type: str | None, entity_id: str | None,
+                     summary: str, details: dict[str, Any] | None = None) -> None:
         with self.db.connection() as conn:
             with conn.cursor() as cur: _insert_event(cur, event_type, entity_type, entity_id, summary, details)
 
@@ -725,12 +610,7 @@ class Repository:
         return self.db.fetch_all("SELECT * FROM public.events ORDER BY occurred_at DESC, id DESC LIMIT %s", (max(1, min(limit, 1000)),))
 
     # ------------------------------------------------------------------- tasks
-    def create_task(
-        self,
-        name: str,
-        *,
-        start: datetime | None = None,
-        end: datetime | None = None,
+    def create_task(self, name: str, *, start: datetime | None = None, end: datetime | None = None,
     ) -> str:
         name = clean_name(name, label="Task title")
         start, end = _schedule(start, end)
@@ -744,7 +624,7 @@ class Repository:
                     VALUES (%s, 'ready'::public.task_state, NULL, %s, %s)
                     RETURNING id
                     """,
-                    (name, start, end),
+                    (name, start, end,),
                 )
                 task_id = str(cur.fetchone()[0])
                 _insert_event(cur, "task.created", "task", task_id, f"Task created: {name}", {"name": name})
@@ -794,17 +674,8 @@ class Repository:
                             (start.date(), series_id),
                         )
                         _refresh_next_occurrence(cur, series_id, start)
-                _insert_event(
-                    cur,
-                    "task.schedule_changed",
-                    "task",
-                    task_id,
-                    f"Schedule updated: {row[0]}",
-                    {
-                        "scheduled_start": start.isoformat() if start else None,
-                        "scheduled_end": end.isoformat() if end else None,
-                    },
-                )
+                _insert_event(cur, "task.schedule_changed", "task", task_id, f"Schedule updated: {row[0]}",
+                              {"scheduled_start": start.isoformat() if start else None, "scheduled_end": end.isoformat() if end else None})
 
     def save_task_deadline(self, task_id: str, deadline: Deadline | None) -> None:
         """Set, edit, or clear a Task Deadline without touching any other field.
@@ -819,10 +690,7 @@ class Repository:
         on_date, at_time = _deadline_storage(deadline)
         with self.db.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT name FROM public.tasks WHERE id = %s::uuid FOR UPDATE",
-                    (task_id,),
-                )
+                cur.execute("SELECT name FROM public.tasks WHERE id = %s::uuid FOR UPDATE", (task_id,))
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The task no longer exists.")
                 name = row[0]
@@ -832,30 +700,14 @@ class Repository:
                     (on_date, at_time, task_id),
                 )
                 current_series_id = _series_current_for_task(cur, task_id)
-                if current_series_id is not None:
-                    _sync_deadline_template_from_task(cur, task_id, current_series_id)
-                _insert_event(
-                    cur,
-                    "task.deadline_changed",
-                    "task",
-                    task_id,
-                    f"Deadline {'cleared' if deadline is None else 'set'}: {name}",
-                    {
-                        "deadline_date": on_date.isoformat() if on_date else None,
-                        "deadline_time": at_time.isoformat() if at_time else None,
-                        "cleared": deadline is None,
-                        "series_id": current_series_id,
-                    },
-                )
+                if current_series_id is not None: _sync_deadline_template_from_task(cur, task_id, current_series_id)
+                _insert_event(cur, "task.deadline_changed", "task", task_id,
+                              f"Deadline {'cleared' if deadline is None else 'set'}: {name}",
+                              {"deadline_date": on_date.isoformat() if on_date else None,
+                               "deadline_time": at_time.isoformat() if at_time else None,
+                               "cleared": deadline is None, "series_id": current_series_id})
 
-    def transition_task(
-        self,
-        task_id: str,
-        target: TaskState,
-        *,
-        expected: TaskState | None = None,
-        reason: str = "manual",
-    ) -> None:
+    def transition_task(self, task_id: str, target: TaskState, *, expected: TaskState | None = None, reason: str = "manual") -> None:
         task_id = as_uuid(task_id, "task id")
         params: list[Any] = [target.value, task_id]
         where = "id = %s::uuid"
@@ -870,8 +722,7 @@ class Repository:
                         f"WHERE {where} RETURNING name, previous_state",
                         tuple(params),
                     )
-                except pg_errors.CheckViolation as exc:
-                    raise ValidationError("The database state machine rejected this task transition.") from exc
+                except pg_errors.CheckViolation as exc: raise ValidationError("The database state machine rejected this task transition.") from exc
                 row = cur.fetchone()
                 if not row:
                     raise NotFoundError(
@@ -880,14 +731,9 @@ class Repository:
                     )
                 name = row[0]
                 previous = row[1] or "—"
-                _insert_event(
-                    cur,
-                    "task.state_changed",
-                    "task",
-                    task_id,
-                    f"{name}: {previous} → {target.value}",
-                    {"previous": str(previous), "current": target.value, "reason": reason},
-                )
+                _insert_event(cur, "task.state_changed", "task", task_id,
+                              f"{name}: {previous} → {target.value}",
+                              {"previous": str(previous), "current": target.value, "reason": reason})
 
     def delete_task(self, task_id: str) -> None:
         task_id = as_uuid(task_id, "task id")
@@ -922,10 +768,7 @@ class Repository:
                         "recurrence_series",
                         str(series_id),
                         f"Recurrence Series removed: {name}",
-                        {
-                            "series_id": str(series_id),
-                            "reason": "current execution deleted",
-                        },
+                        {"series_id": str(series_id), "reason": "current execution deleted"},
                     )
                 cur.execute("SELECT note_id FROM public.task_notes WHERE task_id = %s::uuid", (task_id,))
                 note_ids = [str(item[0]) for item in cur.fetchall()]
@@ -933,14 +776,7 @@ class Repository:
                 cur.execute("DELETE FROM public.task_notes WHERE task_id = %s::uuid", (task_id,))
                 if note_ids: cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
                 cur.execute("DELETE FROM public.tasks WHERE id = %s::uuid", (task_id,))
-                _insert_event(
-                    cur,
-                    "task.deleted",
-                    "task",
-                    task_id,
-                    f"Task deleted: {name}",
-                    {"name": name, "note_ids": note_ids},
-                )
+                _insert_event(cur, "task.deleted", "task", task_id, f"Task deleted: {name}", {"name": name, "note_ids": note_ids})
 
     # ---------------------------------------------------------------- projects
     def create_project(self, name: str) -> str:
@@ -957,14 +793,8 @@ class Repository:
                     (name,),
                 )
                 project_id = str(cur.fetchone()[0])
-                _insert_event(
-                    cur,
-                    "project.created",
-                    "project",
-                    project_id,
-                    f"Project created: {name}",
-                    {"name": name, "requirements_undefined": True},
-                )
+                _insert_event(cur, "project.created", "project", project_id, f"Project created: {name}",
+                              {"name": name, "requirements_undefined": True})
         return project_id
 
     def update_project(self, project_id: str, *, name: str) -> None:
@@ -993,27 +823,13 @@ class Repository:
                 )
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The project no longer exists.")
-                _insert_event(
-                    cur,
-                    "project.deadline_changed",
-                    "project",
-                    project_id,
-                    f"Deadline {'cleared' if deadline is None else 'set'}: {row[0]}",
-                    {
-                        "deadline_date": on_date.isoformat() if on_date else None,
-                        "deadline_time": at_time.isoformat() if at_time else None,
-                        "cleared": deadline is None,
-                    },
-                )
+                _insert_event(cur, "project.deadline_changed", "project", project_id,
+                              f"Deadline {'cleared' if deadline is None else 'set'}: {row[0]}",
+                              {"deadline_date": on_date.isoformat() if on_date else None,
+                               "deadline_time": at_time.isoformat() if at_time else None,
+                               "cleared": deadline is None})
 
-    def transition_project(
-        self,
-        project_id: str,
-        target: ProjectState,
-        *,
-        expected: ProjectState | None = None,
-        reason: str = "manual",
-    ) -> None:
+    def transition_project(self, project_id: str, target: ProjectState, *, expected: ProjectState | None = None, reason: str = "manual") -> None:
         project_id = as_uuid(project_id, "project id")
         params: list[Any] = [target.value, project_id]
         where = "id = %s::uuid"
@@ -1041,14 +857,8 @@ class Repository:
                         "Refresh and retry."
                     )
                 name, previous = row[0], row[1] or "—"
-                _insert_event(
-                    cur,
-                    "project.state_changed",
-                    "project",
-                    project_id,
-                    f"{name}: {previous} → {target.value}",
-                    {"previous": str(previous), "current": target.value, "reason": reason},
-                )
+                _insert_event(cur, "project.state_changed", "project", project_id, f"{name}: {previous} → {target.value}",
+                              {"previous": str(previous), "current": target.value, "reason": reason})
 
     def delete_project(self, project_id: str) -> None:
         project_id = as_uuid(project_id, "project id")
@@ -1063,14 +873,8 @@ class Repository:
                 cur.execute("DELETE FROM public.project_notes WHERE project_id = %s::uuid", (project_id,))
                 if note_ids: cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
                 cur.execute("DELETE FROM public.projects WHERE id = %s::uuid", (project_id,))
-                _insert_event(
-                    cur,
-                    "project.deleted",
-                    "project",
-                    project_id,
-                    f"Project deleted: {name}",
-                    {"name": name, "note_ids": note_ids},
-                )
+                _insert_event(cur, "project.deleted", "project", project_id, f"Project deleted: {name}",
+                              {"name": name, "note_ids": note_ids})
 
     # -------------------------------------------------------------- conditions
     def create_condition(self, display_name: str, *, evaluation_state: bool | None = None) -> str:
@@ -1083,14 +887,8 @@ class Repository:
                     (display_name, evaluation_state),
                 )
                 condition_id = str(cur.fetchone()[0])
-                _insert_event(
-                    cur,
-                    "condition.created",
-                    "condition",
-                    condition_id,
-                    f"Condition created: {display_name}",
-                    {"name": display_name, "evaluation_state": evaluation_state},
-                )
+                _insert_event(cur, "condition.created", "condition", condition_id, f"Condition created: {display_name}",
+                              {"name": display_name, "evaluation_state": evaluation_state})
         return condition_id
 
     def update_condition(self, condition_id: str, *, display_name: str, evaluation_state: bool | None) -> None:
@@ -1104,14 +902,8 @@ class Repository:
                     (display_name, evaluation_state, condition_id),
                 )
                 if not cur.fetchone(): raise NotFoundError("The condition no longer exists.")
-                _insert_event(
-                    cur,
-                    "condition.updated",
-                    "condition",
-                    condition_id,
-                    f"Condition updated: {display_name}",
-                    {"name": display_name, "evaluation_state": evaluation_state},
-                )
+                _insert_event(cur, "condition.updated", "condition", condition_id, f"Condition updated: {display_name}",
+                              {"name": display_name, "evaluation_state": evaluation_state})
 
     def set_condition_value(self, condition_id: str, value: bool | None) -> None:
         condition_id = as_uuid(condition_id, "condition id")
@@ -1124,14 +916,7 @@ class Repository:
                 )
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The condition no longer exists.")
-                _insert_event(
-                    cur,
-                    "condition.value_changed",
-                    "condition",
-                    condition_id,
-                    f"{row[0]}: {_truth(value)}",
-                    {"value": value},
-                )
+                _insert_event(cur, "condition.value_changed", "condition", condition_id, f"{row[0]}: {_truth(value)}", {"value": value})
 
     def delete_condition(self, condition_id: str) -> None:
         condition_id = as_uuid(condition_id, "condition id")
@@ -1147,19 +932,10 @@ class Repository:
                 if note_ids:
                     cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
                 cur.execute("DELETE FROM public.conditions WHERE id = %s::uuid", (condition_id,))
-                _insert_event(
-                    cur,
-                    "condition.deleted",
-                    "condition",
-                    condition_id,
-                    f"Condition deleted: {name}",
-                    {"name": name, "note_ids": note_ids},
-                )
+                _insert_event(cur, "condition.deleted", "condition", condition_id, f"Condition deleted: {name}", {"name": name, "note_ids": note_ids})
 
     # -------------------------------------------------------- dependency CRUD
-    def add_precondition(
-        self, target_kind: NodeKind, target_id: str, condition_id: str
-    ) -> bool:
+    def add_precondition(self, target_kind: NodeKind, target_id: str, condition_id: str) -> bool:
         if target_kind is NodeKind.CONDITION: raise ValidationError("Conditions cannot be dependency targets.")
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         condition_id = as_uuid(condition_id, "condition id")
@@ -1198,18 +974,13 @@ class Repository:
                         target_kind.value,
                         target_id,
                         f"Precondition attached: {condition_name} → {target_name}",
-                        {
-                            "dependency_type": "precondition",
-                            "source": NodeRef(NodeKind.CONDITION, condition_id).key,
-                            "target": NodeRef(target_kind, target_id).key,
-                        },
+                        {"dependency_type": "precondition", "source": NodeRef(NodeKind.CONDITION, condition_id).key,
+                         "target": NodeRef(target_kind, target_id).key},
                     )
                     if target_kind is NodeKind.TASK: _sync_current_template(cur, target_id)
         return inserted
 
-    def add_prerequisite(
-        self, target_kind: NodeKind, target_id: str, source: NodeRef
-    ) -> bool:
+    def add_prerequisite(self, target_kind: NodeKind, target_id: str, source: NodeRef) -> bool:
         if target_kind is NodeKind.CONDITION or source.kind is NodeKind.CONDITION:
             raise ValidationError("Prerequisites connect Tasks and Projects only.")
         target_id = as_uuid(target_id, f"{target_kind.value} id")
@@ -1236,14 +1007,7 @@ class Repository:
                            AND source_project_id IS NOT DISTINCT FROM %s::uuid
                      )
                     """,
-                    (
-                        target_id,
-                        source_task,
-                        source_project,
-                        target_id,
-                        source_task,
-                        source_project,
-                    ),
+                    (target_id, source_task, source_project, target_id, source_task, source_project),
                 )
                 inserted = cur.rowcount > 0
                 if inserted:
@@ -1265,18 +1029,12 @@ class Repository:
                         target_kind.value,
                         target_id,
                         f"Prerequisite attached: {source_name} → {target_name}",
-                        {
-                            "dependency_type": "prerequisite",
-                            "source": source.key,
-                            "target": NodeRef(target_kind, target_id).key,
-                        },
+                        {"dependency_type": "prerequisite", "source": source.key, "target": NodeRef(target_kind, target_id).key},
                     )
                     if target_kind is NodeKind.TASK: _sync_current_template(cur, target_id)
         return inserted
 
-    def remove_precondition(
-        self, target_kind: NodeKind, target_id: str, condition_id: str
-    ) -> bool:
+    def remove_precondition(self, target_kind: NodeKind, target_id: str, condition_id: str) -> bool:
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         condition_id = as_uuid(condition_id, "condition id")
         table = (
@@ -1308,18 +1066,13 @@ class Repository:
                         target_kind.value,
                         target_id,
                         f"Precondition detached: {condition_name} → {target_name}",
-                        {
-                            "dependency_type": "precondition",
-                            "source": NodeRef(NodeKind.CONDITION, condition_id).key,
-                            "target": NodeRef(target_kind, target_id).key,
-                        },
+                        {"dependency_type": "precondition", "source": NodeRef(NodeKind.CONDITION, condition_id).key,
+                         "target": NodeRef(target_kind, target_id).key},
                     )
                     if target_kind is NodeKind.TASK: _sync_current_template(cur, target_id)
         return removed
 
-    def remove_prerequisite(
-        self, target_kind: NodeKind, target_id: str, source: NodeRef
-    ) -> bool:
+    def remove_prerequisite(self, target_kind: NodeKind, target_id: str, source: NodeRef) -> bool:
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         source_id = as_uuid(source.id, f"source {source.kind.value} id")
         table = (
@@ -1361,11 +1114,7 @@ class Repository:
                         target_kind.value,
                         target_id,
                         f"Prerequisite detached: {source_name} → {target_name}",
-                        {
-                            "dependency_type": "prerequisite",
-                            "source": source.key,
-                            "target": NodeRef(target_kind, target_id).key,
-                        },
+                        {"dependency_type": "prerequisite", "source": source.key, "target": NodeRef(target_kind, target_id).key},
                     )
                     if target_kind is NodeKind.TASK: _sync_current_template(cur, target_id)
         return removed
@@ -1392,8 +1141,7 @@ class Repository:
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The project no longer exists.")
                 name, current_state = row
-                if current_state != ProjectState.ACTIVE.value:
-                    raise ConflictError("Only an active project can restore its dependency placeholder.")
+                if current_state != ProjectState.ACTIVE.value: raise ConflictError("Only an active project can restore its dependency placeholder.")
                 cur.execute(
                     """
                     SELECT c.id, c.display_name
@@ -1463,12 +1211,7 @@ class Repository:
                         "project",
                         project_id,
                         f"Prerequisite detached: {source_name} → {name}",
-                        {
-                            "dependency_type": "prerequisite",
-                            "source": source.key,
-                            "target": target,
-                            "reason": "placeholder restored",
-                        },
+                        {"dependency_type": "prerequisite", "source": source.key, "target": target, "reason": "placeholder restored"},
                     )
                 if removed:
                     _insert_event(
@@ -2243,12 +1986,7 @@ class Repository:
                         VALUES (%s::uuid, %s, %s, %s)
                         """,
                         [
-                            (
-                                task_id,
-                                window.weekday,
-                                window.start_minute,
-                                window.end_minute,
-                            )
+                            (task_id, window.weekday, window.start_minute, window.end_minute)
                             for window in normalized
                         ],
                     )
@@ -2689,9 +2427,7 @@ class Repository:
             clock = row["deadline_time"]
             start_at = datetime.combine(row["deadline_date"], clock or time.min)
             is_task = row["kind"] == "task"
-            target = NodeRef(
-                NodeKind.TASK if is_task else NodeKind.PROJECT, str(row["id"])
-            )
+            target = NodeRef(NodeKind.TASK if is_task else NodeKind.PROJECT, str(row["id"]))
             items.append(
                 CalendarItem(
                     kind="deadline",

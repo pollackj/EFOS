@@ -3,11 +3,9 @@ from __future__ import annotations
 
 class EFOSError(RuntimeError): """Base error for user-visible EFOS failures."""
 
-class ValidationError(EFOSError):
-    """The requested mutation violates schema, FSM, or dependency invariants."""
+class ValidationError(EFOSError): """The requested mutation violates schema, FSM, or dependency invariants."""
 
-class ConflictError(ValidationError):
-    """A mutation would create a logical contradiction or cycle."""
+class ConflictError(ValidationError): """A mutation would create a logical contradiction or cycle."""
 
 class NotFoundError(EFOSError): """The referenced record no longer exists."""
 
@@ -15,14 +13,11 @@ class ConfigurationProblem(EFOSError): """Configuration or credentials are unusa
 
 class ExternalServiceError(EFOSError): """An external API call failed."""
 
-class ReadOnlyQueryError(ValidationError):
-    """Generated SQL failed the read-only safety envelope."""
+class ReadOnlyQueryError(ValidationError): """Generated SQL failed the read-only safety envelope."""
 
-class DatabaseConnectionError(EFOSError):
-    """PostgreSQL is unreachable or refused the connection."""
+class DatabaseConnectionError(EFOSError): """PostgreSQL is unreachable or refused the connection."""
 
-class ProvisioningRequiredError(EFOSError):
-    """The configured role cannot create the target database."""
+class ProvisioningRequiredError(EFOSError): """The configured role cannot create the target database."""
 
 class SchemaValidationError(EFOSError):
     """The target database exists but its EFOS schema is partial or mismatched."""

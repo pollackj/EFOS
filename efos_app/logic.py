@@ -16,32 +16,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Iterable
 from .errors import ConflictError, NotFoundError, ValidationError
-from .models import (
-    AvailabilityWindow,
-    Deadline,
-    EdgeKind,
-    EntityStatus,
-    Evaluation,
-    NodeKind,
-    NodeRef,
-    PriorityItem,
-    Project,
-    ProjectState,
-    RecurrenceFrequency,
-    RecurrenceSeries,
-    Recommendation,
-    Task,
-    TaskState,
-    WorkspaceSnapshot,
-)
+from .models import (AvailabilityWindow, Deadline, EdgeKind, EntityStatus, Evaluation, NodeKind,
+                     NodeRef, PriorityItem, Project, ProjectState, RecurrenceFrequency,
+                     RecurrenceSeries, Recommendation, Task, TaskState, WorkspaceSnapshot)
 
 TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.READY: frozenset({TaskState.BLOCKED, TaskState.COMPLETED, TaskState.DEFERRED}),
     TaskState.BLOCKED: frozenset({TaskState.READY, TaskState.DEFERRED}),
     TaskState.COMPLETED: frozenset({TaskState.READY, TaskState.BLOCKED}),
-    # Deferred → Completed is the recorded-outcome correction of a recurring
-    # execution inside its seven-day retention period. The service restricts it
-    # to that case; ordinary deferred Tasks must still be reopened first.
     TaskState.DEFERRED: frozenset({TaskState.READY, TaskState.BLOCKED, TaskState.COMPLETED}),
 }
 
@@ -55,19 +37,15 @@ PROJECT_TRANSITIONS: dict[ProjectState, frozenset[ProjectState]] = {
 WEEKDAY_CODES = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 WEEKDAY_NAMES = {"MO": "Monday", "TU": "Tuesday", "WE": "Wednesday", "TH": "Thursday", "FR": "Friday", "SA": "Saturday", "SU": "Sunday"}
 
-def task_targets(current: TaskState) -> frozenset[TaskState]:
-    return TASK_TRANSITIONS.get(current, frozenset())
+def task_targets(current: TaskState) -> frozenset[TaskState]: return TASK_TRANSITIONS.get(current, frozenset())
 
-def project_targets(current: ProjectState) -> frozenset[ProjectState]:
-    return PROJECT_TRANSITIONS.get(current, frozenset())
+def project_targets(current: ProjectState) -> frozenset[ProjectState]: return PROJECT_TRANSITIONS.get(current, frozenset())
 
 def validate_task_transition(current: TaskState, target: TaskState) -> None:
-    if target not in task_targets(current):
-        raise ValidationError(f"The task state machine does not allow {current.label} → {target.label}.")
+    if target not in task_targets(current): raise ValidationError(f"The task state machine does not allow {current.label} → {target.label}.")
 
 def validate_project_transition(current: ProjectState, target: ProjectState) -> None:
-    if target not in project_targets(current):
-        raise ValidationError(f"The project state machine does not allow {current.label} → {target.label}.")
+    if target not in project_targets(current): raise ValidationError(f"The project state machine does not allow {current.label} → {target.label}.")
 
 # ---------------------------------------------------------------------------
 # Workspace membership
@@ -86,11 +64,9 @@ def task_in_dashboard(task: Task) -> bool: return task.current_state in DASHBOAR
 
 def task_in_registry(task: Task) -> bool: return task.current_state in REGISTRY_TASK_STATES
 
-def project_in_dashboard(project: Project) -> bool:
-    return project.current_state in DASHBOARD_PROJECT_STATES
+def project_in_dashboard(project: Project) -> bool: return project.current_state in DASHBOARD_PROJECT_STATES
 
-def project_in_registry(project: Project) -> bool:
-    return project.current_state in REGISTRY_PROJECT_STATES
+def project_in_registry(project: Project) -> bool: return project.current_state in REGISTRY_PROJECT_STATES
 
 def ref_in_dashboard(snapshot: WorkspaceSnapshot, ref: NodeRef) -> bool:
     """True when ``ref`` currently belongs in the Dashboard Inspector scope."""
@@ -139,12 +115,7 @@ def active_deadlines(snapshot: WorkspaceSnapshot) -> list[tuple[NodeRef, Deadlin
         if deadline_visible(snapshot, NodeRef(NodeKind.PROJECT, project.id)) and project.deadline:
             entries.append((NodeRef(NodeKind.PROJECT, project.id), project.deadline))
     entries.sort(
-        key=lambda entry: (
-            entry[1].on_date,
-            entry[1].at_time is not None,
-            entry[1].at_time or datetime.min.time(),
-            snapshot.get_name(entry[0]).casefold(),
-        )
+        key=lambda entry: (entry[1].on_date, entry[1].at_time is not None, entry[1].at_time or datetime.min.time(), snapshot.get_name(entry[0]).casefold())
     )
     return entries
 
@@ -177,26 +148,18 @@ def _status_for(snapshot: WorkspaceSnapshot, precondition_ids: Iterable[str], pr
             name = snapshot.get_name(source)
             current = snapshot.get_state(source)
             status.blockers.append(f"Prerequisite “{name}” is {current}")
-    status.ready = all(
-        value is True for value in status.precondition_values.values()
-    ) and all(status.prerequisite_values.values())
+    status.ready = all(value is True for value in status.precondition_values.values()) and all(status.prerequisite_values.values())
     return status
 
 def evaluate_workspace(snapshot: WorkspaceSnapshot) -> Evaluation:
     evaluation = Evaluation()
     for condition in snapshot.conditions.values(): evaluation.condition_values[condition.id] = condition.evaluation_state
     for task in snapshot.tasks.values():
-        evaluation.tasks[task.id] = _status_for(
-            snapshot,
-            snapshot.task_condition_ids(task.id),
-            snapshot.prerequisites_for(NodeRef(NodeKind.TASK, task.id)),
-        )
+        evaluation.tasks[task.id] = _status_for(snapshot, snapshot.task_condition_ids(task.id),
+                                                snapshot.prerequisites_for(NodeRef(NodeKind.TASK, task.id)))
     for project in snapshot.projects.values():
-        evaluation.projects[project.id] = _status_for(
-            snapshot,
-            snapshot.project_condition_ids(project.id),
-            snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project.id)),
-        )
+        evaluation.projects[project.id] = _status_for(snapshot, snapshot.project_condition_ids(project.id),
+                                                      snapshot.prerequisites_for(NodeRef(NodeKind.PROJECT, project.id)))
     return evaluation
 
 # ---------------------------------------------------------------------------
@@ -216,12 +179,10 @@ def prerequisite_adjacency(snapshot: WorkspaceSnapshot) -> dict[str, set[str]]:
         for source in sources: adjacency.setdefault(source.key, set()).add(target)
     for task_id, condition_ids in snapshot.task_preconditions.items():
         target = NodeRef(NodeKind.TASK, task_id).key
-        for condition_id in condition_ids:
-            adjacency.setdefault(NodeRef(NodeKind.CONDITION, condition_id).key, set()).add(target)
+        for condition_id in condition_ids: adjacency.setdefault(NodeRef(NodeKind.CONDITION, condition_id).key, set()).add(target)
     for project_id, condition_ids in snapshot.project_preconditions.items():
         target = NodeRef(NodeKind.PROJECT, project_id).key
-        for condition_id in condition_ids:
-            adjacency.setdefault(NodeRef(NodeKind.CONDITION, condition_id).key, set()).add(target)
+        for condition_id in condition_ids: adjacency.setdefault(NodeRef(NodeKind.CONDITION, condition_id).key, set()).add(target)
     return adjacency
 
 def find_cycle_with_edge(snapshot: WorkspaceSnapshot, source_key: str, target_key: str) -> list[str]:
@@ -289,8 +250,7 @@ def validate_connection(snapshot: WorkspaceSnapshot, source: NodeRef, target: No
             "or Project, or from a Task/Project to a downstream Task/Project."
         )
     if source.kind is NodeKind.CONDITION:
-        if target.kind not in (NodeKind.TASK, NodeKind.PROJECT):
-            raise ValidationError("A Condition can only target a Task or Project.")
+        if target.kind not in (NodeKind.TASK, NodeKind.PROJECT): raise ValidationError("A Condition can only target a Task or Project.")
         current = snapshot.preconditions_for(target)
         if source.id in current: raise ConflictError("That precondition is already attached.")
         cycle = find_cycle_with_edge(snapshot, source.key, target.key)
@@ -322,8 +282,7 @@ class ReconcilePlan:
     project_resolution_candidates: set[str] = field(default_factory=set)
 
     @property
-    def empty(self) -> bool:
-        return not self.task_targets and not self.project_resolution_candidates
+    def empty(self) -> bool: return not self.task_targets and not self.project_resolution_candidates
 
 def reconcile_plan(snapshot: WorkspaceSnapshot, evaluation: Evaluation) -> ReconcilePlan:
     plan = ReconcilePlan()
@@ -352,15 +311,11 @@ def _upcoming_window(task, now: datetime) -> bool:
 def _schedule_urgency_score(task, now: datetime) -> int:
     if not task.has_schedule or task.scheduled_start is None: return 0
     end = task.scheduled_end or task.scheduled_start
-    if task.scheduled_start <= now <= end:
-        return 25  # Active right now
+    if task.scheduled_start <= now <= end: return 25  # Active right now
     delta = task.scheduled_start - now
-    if timedelta(0) < delta <= timedelta(hours=24):
-        return 20  # Starting within the next 24 hours (e.g. tomorrow morning)
-    if timedelta(hours=24) < delta <= timedelta(hours=48):
-        return 12  # Starting within 48 hours
-    if timedelta(hours=48) < delta <= timedelta(days=7):
-        return 6   # Coming up this week
+    if timedelta(0) < delta <= timedelta(hours=24): return 20  # Starting within the next 24 hours (e.g. tomorrow morning)
+    if timedelta(hours=24) < delta <= timedelta(hours=48): return 12  # Starting within 48 hours
+    if timedelta(hours=48) < delta <= timedelta(days=7): return 6   # Coming up this week
     return 1       # Scheduled further out (e.g. Dec 6)
 
 def _active_score(snapshot: WorkspaceSnapshot, task, now: datetime) -> tuple:
@@ -418,13 +373,8 @@ def recommend(snapshot: WorkspaceSnapshot, evaluation: Evaluation, now: datetime
     if milestones:
         ratio, satisfied, project = milestones[0]
         status = evaluation.project_status(project.id)
-        return Recommendation(
-            NodeRef(NodeKind.PROJECT, project.id),
-            project.name,
-            project.current_state.value,
-            f"{satisfied} of {status.total} requirements satisfied ({ratio:.0%}).",
-            2,
-        )
+        return Recommendation(NodeRef(NodeKind.PROJECT, project.id), project.name, project.current_state.value,
+                              f"{satisfied} of {status.total} requirements satisfied ({ratio:.0%}).", 2)
 
     # Tier 3 — stalled snag alert.
     stalled = sorted((p for p in snapshot.projects.values() if p.current_state is ProjectState.STALLED), key=lambda p: p.name.casefold())
@@ -517,9 +467,7 @@ def _series_weekdays(series: RecurrenceSeries, anchor: date) -> list[int]:
     codes = series.by_day_list or [WEEKDAY_CODES[anchor.weekday()]]
     return sorted({WEEKDAY_CODES.index(code) for code in codes if code in WEEKDAY_CODES})
 
-def _candidate_dates(
-    series: RecurrenceSeries, after_date: date, *, max_periods: int = 10_000
-) -> Iterable[date]:
+def _candidate_dates(series: RecurrenceSeries, after_date: date, *, max_periods: int = 10_000) -> Iterable[date]:
     """Yield occurrence dates at or after ``after_date`` in chronological order.
 
     Generation is calendar-based (day / week / month / year arithmetic on the
@@ -557,8 +505,7 @@ def _candidate_dates(
         day = series.by_month_day if series.by_month_day is not None else anchor.day
         for _ in range(max_periods):
             candidate = _month_day(year, month, day)
-            if candidate is not None and candidate >= anchor and candidate >= after_date:
-                yield candidate
+            if candidate is not None and candidate >= anchor and candidate >= after_date: yield candidate
             year, month = _add_months(year, month, interval)
         return
 
@@ -569,8 +516,7 @@ def _candidate_dates(
     day = series.by_month_day if series.by_month_day is not None else anchor.day
     for _ in range(max_periods):
         candidate = _month_day(year, month, day)
-        if candidate is not None and candidate >= anchor and candidate >= after_date:
-            yield candidate
+        if candidate is not None and candidate >= anchor and candidate >= after_date: yield candidate
         year += interval
 
 def occurrence_start(series: RecurrenceSeries, occurrence_date: date) -> datetime:
@@ -582,11 +528,8 @@ def occurrence_end(series: RecurrenceSeries, start: datetime) -> datetime:
 
     A window whose end clock is at or before its start clock crosses midnight.
     """
-    end = start.replace(
-        hour=int(series.end_hour), minute=int(series.end_minute), second=0, microsecond=0
-    )
-    if (int(series.end_hour), int(series.end_minute)) <= (int(series.reset_hour), int(series.reset_minute)):
-        end += timedelta(days=1)
+    end = start.replace(hour=int(series.end_hour), minute=int(series.end_minute), second=0, microsecond=0)
+    if (int(series.end_hour), int(series.end_minute)) <= (int(series.reset_hour), int(series.reset_minute)): end += timedelta(days=1)
     return end
 
 def next_occurrence(series: RecurrenceSeries, after: datetime) -> datetime | None:
@@ -620,9 +563,6 @@ def condition_truth_label(value: bool | None) -> str:
     if value is False: return "FALSE"
     return "UNKNOWN"
 
-# ---------------------------------------------------------------------------
-# Temporal availability (independent of Task Status, scheduling, recurrence)
-# ---------------------------------------------------------------------------
 AVAILABILITY_DAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 AVAILABILITY_DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MINUTES_PER_DAY = 24 * 60
@@ -651,12 +591,9 @@ def normalize_availability_windows(windows: Iterable[AvailabilityWindow]) -> lis
             end = int(window.end_minute)
         except (TypeError, ValueError) as exc:
             raise ValidationError("Availability windows require integer day and time values.") from exc
-        if not 0 <= weekday <= 6:
-            raise ValidationError("Availability weekday must be between 0 (Monday) and 6 (Sunday).")
-        if not 0 <= start < MINUTES_PER_DAY:
-            raise ValidationError("Availability start time must be within the selected day.")
-        if not 0 < end <= MINUTES_PER_DAY:
-            raise ValidationError("Availability end time must be within the selected day.")
+        if not 0 <= weekday <= 6: raise ValidationError("Availability weekday must be between 0 (Monday) and 6 (Sunday).")
+        if not 0 <= start < MINUTES_PER_DAY: raise ValidationError("Availability start time must be within the selected day.")
+        if not 0 < end <= MINUTES_PER_DAY: raise ValidationError("Availability end time must be within the selected day.")
         if start == end: raise ValidationError("An availability window cannot start and end at the same time.")
         if end < start:
             result.append(AvailabilityWindow(weekday, start, MINUTES_PER_DAY))

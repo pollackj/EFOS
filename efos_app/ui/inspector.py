@@ -8,20 +8,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (
-    QDateTimeEdit,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLayout,
-    QLineEdit,
-    QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
+                             QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..errors import EFOSError
 from ..formatting import deadline_span, fmt_date, fmt_datetime, schedule_span, truncate
@@ -236,9 +224,7 @@ class TemporalDrawer(QFrame):
                     else "Seven-day correction · period ended"
                 )
             elif series.next_occurrence_at is not None:
-                lines.append(
-                    f"Next execution · {fmt_datetime(series.next_occurrence_at)}"
-                )
+                lines.append(f"Next execution · {fmt_datetime(series.next_occurrence_at)}")
             detail = _wrap_label(QLabel("\n".join(lines)))
             detail.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
             self.body.addWidget(detail)
@@ -256,16 +242,12 @@ class TemporalDrawer(QFrame):
         )
         row.addWidget(line, 1)
         edit_deadline = QPushButton("Edit…" if task.deadline else "Set deadline…")
-        edit_deadline.clicked.connect(
-            lambda _=False, tid=task.id: self._edit_task_deadline(tid)
-        )
+        edit_deadline.clicked.connect(lambda _=False, tid=task.id: self._edit_task_deadline(tid))
         row.addWidget(edit_deadline)
         if task.deadline is not None:
             clear_deadline = IconButton("close", "Clear deadline", size=12)
             clear_deadline.setFixedSize(26, 26)
-            clear_deadline.clicked.connect(
-                lambda _=False, tid=task.id: self._clear_task_deadline(tid)
-            )
+            clear_deadline.clicked.connect(lambda _=False, tid=task.id: self._clear_task_deadline(tid))
             row.addWidget(clear_deadline)
         self.body.addLayout(row)
         if is_recurring and is_current_execution:
@@ -304,16 +286,12 @@ class TemporalDrawer(QFrame):
         )
         row.addWidget(line, 1)
         edit_deadline = QPushButton("Edit…" if project.deadline else "Set deadline…")
-        edit_deadline.clicked.connect(
-            lambda _=False, pid=project.id: self._edit_project_deadline(pid)
-        )
+        edit_deadline.clicked.connect(lambda _=False, pid=project.id: self._edit_project_deadline(pid))
         row.addWidget(edit_deadline)
         if project.deadline is not None:
             clear_deadline = IconButton("close", "Clear deadline", size=12)
             clear_deadline.setFixedSize(26, 26)
-            clear_deadline.clicked.connect(
-                lambda _=False, pid=project.id: self._clear_project_deadline(pid)
-            )
+            clear_deadline.clicked.connect(lambda _=False, pid=project.id: self._clear_project_deadline(pid))
             row.addWidget(clear_deadline)
         self.body.addLayout(row)
         hint = _wrap_label(
@@ -426,19 +404,10 @@ class TemporalDrawer(QFrame):
                 self.mutated.emit("Recurrence removed")
                 return
             self.service.save_task_schedule(task_id, start, end)
-            self.service.save_rule(
-                task_id,
-                frequency=values["frequency"],
-                interval=values["interval"],
-                by_day=values["by_day"],
-                by_month_day=values["by_month_day"],
-                occurrence_count=values["occurrence_count"],
-                until_date=values["until_date"],
-                reset_hour=start.hour,
-                reset_minute=start.minute,
-                end_hour=end.hour,
-                end_minute=end.minute,
-                )
+            self.service.save_rule(task_id, frequency=values["frequency"], interval=values["interval"], by_day=values["by_day"],
+                                   by_month_day=values["by_month_day"], occurrence_count=values["occurrence_count"],
+                                   until_date=values["until_date"], reset_hour=start.hour, reset_minute=start.minute,
+                                   end_hour=end.hour, end_minute=end.minute)
         except EFOSError as exc:
             self.toast_requested.emit(str(exc), "error")
             return
@@ -541,14 +510,7 @@ class InspectorPanel(QFrame):
     closed = pyqtSignal()
     temporal_drawer_toggled = pyqtSignal(bool)
 
-    def __init__(
-        self,
-        service: EFOSService,
-        *,
-        docs: bool = False,
-        closeable: bool = False,
-        parent: QWidget | None = None,
-    ):
+    def __init__(self, service: EFOSService, *, docs: bool = False, closeable: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("Inspector")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -747,8 +709,7 @@ class InspectorPanel(QFrame):
             self._sync_drawer_bar()
             if self._drawer is not None:
                 self._drawer.set_context(self.ref, self.view)
-                if self._drawer.isVisible():
-                    QTimer.singleShot(0, lambda: self.temporal_drawer_toggled.emit(True))
+                if self._drawer.isVisible(): QTimer.singleShot(0, lambda: self.temporal_drawer_toggled.emit(True))
         finally: self._loading = False
 # ------------------------------------------------------------------ header
     def _header(self, title: str, kind_text: str, state: str | None, tone: str, kind_key: str = "task") -> QWidget:
@@ -822,8 +783,7 @@ class InspectorPanel(QFrame):
             return
         self.commit_note()
         try:
-            if self.ref.kind is NodeKind.TASK:
-                self.service.update_task(self.ref.id, name=name)
+            if self.ref.kind is NodeKind.TASK: self.service.update_task(self.ref.id, name=name)
             elif self.ref.kind is NodeKind.PROJECT: self.service.update_project(self.ref.id, name=name)
             else:
                 condition = self.view.snapshot.conditions[self.ref.id]
@@ -887,11 +847,9 @@ class InspectorPanel(QFrame):
 
         # 2. Core metadata summary (temporal editors live in TemporalDrawer)
         meta: list[tuple[str, str]] = []
-        if task.has_custom_availability:
-            meta.append(("Availability", availability_summary(task.availability)))
+        if task.has_custom_availability: meta.append(("Availability", availability_summary(task.availability)))
         meta.append(("Schedule", schedule_span(task)))
-        if task.deadline is not None:
-            meta.append(("Deadline", deadline_span(task.deadline)))
+        if task.deadline is not None: meta.append(("Deadline", deadline_span(task.deadline)))
         series = task.recurrence
         if series is None: meta.append(("Recurrence", "Not recurring"))
         else:
@@ -955,13 +913,7 @@ class InspectorPanel(QFrame):
             self._empty()
             return
         self.content.addWidget(
-            self._header(
-                project.name,
-                "PROJECT",
-                project.current_state.value,
-                project.current_state.value,
-                kind_key="project",
-            )
+            self._header(project.name, "PROJECT", project.current_state.value, project.current_state.value, kind_key="project")
         )
 
         actions = QHBoxLayout()
@@ -1008,8 +960,7 @@ class InspectorPanel(QFrame):
             else gate_summary(self.view.snapshot, self.view.evaluation, self.ref)
         )
         meta = [("Requirements", requirements)]
-        if project.deadline is not None:
-            meta.append(("Deadline", deadline_span(project.deadline)))
+        if project.deadline is not None: meta.append(("Deadline", deadline_span(project.deadline)))
         meta.append(("Created", fmt_date(project.created_at)))
         for key, value in meta: self.content.addWidget(_kv(key, value))
         self._render_dependencies()
@@ -1059,13 +1010,8 @@ class InspectorPanel(QFrame):
             return
         value = self.view.evaluation.condition_value(condition.id)
         self.content.addWidget(
-            self._header(
-                condition.display_name,
-                "CONDITION · EXTERNAL FACT",
-                condition_truth_label(value),
-                "true" if value is True else ("false" if value is False else "unknown"),
-                kind_key="condition",
-            )
+            self._header(condition.display_name, "CONDITION · EXTERNAL FACT", condition_truth_label(value),
+                         "true" if value is True else ("false" if value is False else "unknown"), kind_key="condition")
         )
         self.content.addWidget(_kv("Created", fmt_date(condition.created_at)))
         attached = self.view.snapshot.attached_preconditions(condition.id)
@@ -1147,10 +1093,8 @@ class InspectorPanel(QFrame):
             if cid in snapshot.conditions
             else cid,
         )
-        prerequisites = sorted(
-            snapshot.prerequisites_for(self.ref),
-            key=lambda source: (source.kind.value, snapshot.get_name(source).casefold()),
-        )
+        prerequisites = sorted(snapshot.prerequisites_for(self.ref),
+                               key=lambda source: (source.kind.value, snapshot.get_name(source).casefold()))
         if preconditions:
             self.content.addWidget(_sub_label("PRECONDITIONS"))
             for condition_id in preconditions:
@@ -1162,10 +1106,8 @@ class InspectorPanel(QFrame):
                 layout = QHBoxLayout(row)
                 layout.setContentsMargins(0, 2, 0, 2)
                 layout.setSpacing(6)
-                badge = Badge(
-                    condition_truth_label(value),
-                    "true" if value is True else ("false" if value is False else "unknown"),
-                )
+                badge = Badge(condition_truth_label(value),
+                              "true" if value is True else ("false" if value is False else "unknown"))
                 badge.setMinimumWidth(62)
                 layout.addWidget(badge)
                 name = _wrap_label(QLabel(truncate(condition.display_name, 28)))
@@ -1269,11 +1211,8 @@ class InspectorPanel(QFrame):
     def _delete_entity(self, noun: str, name: str) -> None:
         if self.ref is None: return
         self.commit_note()
-        if not confirm_dialog(
-            self,
-            f"Delete {noun}?",
-            f"“{name}” and all of its dependency links and note will be removed permanently.",
-        ): return
+        if not confirm_dialog(self, f"Delete {noun}?",
+                              f"“{name}” and all of its dependency links and note will be removed permanently."): return
         try:
             if self.ref.kind is NodeKind.TASK: self.service.delete_task(self.ref.id)
             elif self.ref.kind is NodeKind.PROJECT: self.service.delete_project(self.ref.id)

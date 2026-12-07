@@ -2,19 +2,8 @@
 from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import (
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QPlainTextEdit,
+                             QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..errors import EFOSError
 from ..models import ChatMessage
@@ -23,17 +12,8 @@ from ..service import EFOSService, WorkspaceView
 from .dialogs import CustomQueryDialog, confirm_dialog
 from .icons import icon
 from .theme import c, fs
-from .widgets import (
-    Badge,
-    Divider,
-    IconButton,
-    InspectorSplitter,
-    NewEntityButton,
-    PANE_GUTTER,
-    SectionLabel,
-    page_margins,
-    toolbar_row,
-)
+from .widgets import (Badge, Divider, IconButton, InspectorSplitter, NewEntityButton,
+                      PANE_GUTTER, SectionLabel, page_margins, toolbar_row)
 from ..workers import ChatWorker
 
 DEFAULT_PRESETS = [

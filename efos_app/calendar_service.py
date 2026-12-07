@@ -148,22 +148,13 @@ class GoogleOAuthClient:
         if tokens.get("access_token") and expires_at - 60 > time.time(): return str(tokens["access_token"])
         refresh_token = tokens.get("refresh_token")
         if not refresh_token:
-            raise AuthenticationRequiredError(
-                "Google Calendar authorization expired and no refresh token is stored."
-            )
+            raise AuthenticationRequiredError("Google Calendar authorization expired and no refresh token is stored.")
         refreshed = self._token_request(
-            {
-                "client_id": self.config.google_client_id,
-                "client_secret": self.config.google_client_secret,
-                "refresh_token": refresh_token,
-                "grant_type": "refresh_token",
-            }
+            {"client_id": self.config.google_client_id, "client_secret": self.config.google_client_secret,
+             "refresh_token": refresh_token, "grant_type": "refresh_token"}
         )
         tokens.update(
-            {
-                "access_token": refreshed.get("access_token"),
-                "expires_at": time.time() + float(refreshed.get("expires_in") or 3500),
-            }
+            {"access_token": refreshed.get("access_token"), "expires_at": time.time() + float(refreshed.get("expires_in") or 3500)}
         )
         if refreshed.get("refresh_token"): tokens["refresh_token"] = refreshed["refresh_token"]
         self._save(tokens)
@@ -214,8 +205,7 @@ class GoogleOAuthClient:
         url, state, verifier, redirect = self._authorization(port)
         timeout = oauth_timeout()
         log.info("Google OAuth authorization URL: %s", url)
-        if callable(on_auth_url):
-            on_auth_url(url)
+        if callable(on_auth_url): on_auth_url(url)
         elif not open_authorization_url(url):
             log.warning(
                 "The default browser did not accept the Google OAuth URL; the "
@@ -279,14 +269,8 @@ class GoogleOAuthClient:
                 "to start a fresh authorization."
             )
         tokens = self._token_request(
-            {
-                "client_id": self.config.google_client_id,
-                "client_secret": self.config.google_client_secret,
-                "code": code,
-                "code_verifier": verifier,
-                "grant_type": "authorization_code",
-                "redirect_uri": redirect,
-            }
+            {"client_id": self.config.google_client_id, "client_secret": self.config.google_client_secret,
+             "code": code, "code_verifier": verifier, "grant_type": "authorization_code", "redirect_uri": redirect}
         )
         if not tokens.get("refresh_token"):
             raise ExternalServiceError(
@@ -351,13 +335,9 @@ class CalendarService:
         self.oauth.clear()
         account = self.repo.calendar_account()
         if account:
-            self.repo.save_calendar_account(
-                self.account_id,
-                account.get("email") or "",
-                account.get("calendar_id") or self.config.google_calendar_id,
-                status="disconnected",
-                error="Google Calendar was disconnected.",
-            )
+            self.repo.save_calendar_account(self.account_id, account.get("email") or "",
+                                            account.get("calendar_id") or self.config.google_calendar_id,
+                                            status="disconnected", error="Google Calendar was disconnected.")
 
     # ---------------------------------------------------------------- sync
     def sync(self, *, force_full: bool = False) -> SyncState:
@@ -366,13 +346,8 @@ class CalendarService:
         account = self.repo.calendar_account()
         try: token = self.oauth.access_token()
         except AuthenticationRequiredError as exc:
-            self.repo.save_calendar_account(
-                self.account_id,
-                (account or {}).get("email") or self.config.google_calendar_id,
-                self.config.google_calendar_id,
-                status="stale",
-                error=str(exc)[:400],
-            )
+            self.repo.save_calendar_account(self.account_id, (account or {}).get("email") or self.config.google_calendar_id,
+                                            self.config.google_calendar_id, status="stale", error=str(exc)[:400])
             state = self.repo.calendar_sync_state()
             state.connected = False
             return state
@@ -392,40 +367,23 @@ class CalendarService:
         except AuthenticationRequiredError as exc:
             # Preserve the cache and mark the snapshot stale, exactly as for an
             # offline network failure.
-            self.repo.save_calendar_account(
-                self.account_id,
-                (account or {}).get("email") or self.config.google_calendar_id,
-                self.config.google_calendar_id,
-                status="stale",
-                error=str(exc)[:400],
-            )
+            self.repo.save_calendar_account(self.account_id, (account or {}).get("email") or self.config.google_calendar_id,
+                                            self.config.google_calendar_id, status="stale", error=str(exc)[:400])
             state = self.repo.calendar_sync_state()
             state.connected = False
             return state
         
         except ExternalServiceError as exc:
             # Failsafe: retain the last successful snapshot and mark it stale.
-            self.repo.save_calendar_account(
-                self.account_id,
-                (account or {}).get("email") or self.config.google_calendar_id,
-                self.config.google_calendar_id,
-                status="stale",
-                error=str(exc)[:400],
-            )
+            self.repo.save_calendar_account(self.account_id, (account or {}).get("email") or self.config.google_calendar_id,
+                                            self.config.google_calendar_id, status="stale", error=str(exc)[:400])
             state = self.repo.calendar_sync_state()
             state.connected = True
             return state
 
         now = datetime.now().replace(microsecond=0)
-        self.repo.save_calendar_account(
-            self.account_id,
-            (account or {}).get("email") or self.config.google_calendar_id,
-            self.config.google_calendar_id,
-            sync_token=next_token,
-            status="ok",
-            error=None,
-            last_sync_at=now,
-        )
+        self.repo.save_calendar_account(self.account_id, (account or {}).get("email") or self.config.google_calendar_id,
+                                        self.config.google_calendar_id, sync_token=next_token, status="ok", error=None, last_sync_at=now)
         state = self.repo.calendar_sync_state()
         state.connected = True
         return state
@@ -435,14 +393,8 @@ class CalendarService:
         end = datetime.now() + timedelta(days=730)
         return self._list_events(
             token,
-            {
-                "timeMin": _rfc3339(start),
-                "timeMax": _rfc3339(end),
-                "singleEvents": "true",
-                "orderBy": "startTime",
-                "maxResults": "2500",
-                "showDeleted": "false",
-            },
+            {"timeMin": _rfc3339(start), "timeMax": _rfc3339(end), "singleEvents": "true",
+             "orderBy": "startTime", "maxResults": "2500", "showDeleted": "false"},
         )
 
     def _fetch_incremental(self, token: str, sync_token: str) -> tuple[list[dict[str, Any]], str | None, bool]:
@@ -512,16 +464,9 @@ def parse_google_event(item: dict[str, Any]) -> dict[str, Any] | None:
         else: end = start + (timedelta(days=1) if all_day else timedelta(hours=1))
     except (ValueError, TypeError): return None
     if end <= start: return None
-    return {
-        "id": str(item["id"]),
-        "summary": item.get("summary") or "(untitled calendar event)",
-        "description": item.get("description") or "",
-        "location": item.get("location") or "",
-        "status": item.get("status") or "confirmed",
-        "start_at": start,
-        "end_at": end,
-        "all_day": all_day,
-    }
+    return {"id": str(item["id"]), "summary": item.get("summary") or "(untitled calendar event)",
+            "description": item.get("description") or "", "location": item.get("location") or "",
+            "status": item.get("status") or "confirmed", "start_at": start, "end_at": end, "all_day": all_day}
 
 def collision_items(repo: Repository, start: datetime, end: datetime) -> list[CalendarItem]:
     """Offline collision detection against the persisted snapshot."""

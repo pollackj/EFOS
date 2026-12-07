@@ -2,21 +2,8 @@
 from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import (
-    QAbstractItemView,
-    QCompleter,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QLineEdit,
-    QMenu,
-    QPushButton,
-    QStackedLayout,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QAbstractItemView, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+                             QPushButton, QStackedLayout, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..errors import EFOSError
 from ..formatting import deadline_span, fmt_date, recurrence_span, schedule_span
@@ -42,37 +29,16 @@ VALUE_ORDER = {False: 0, None: 1, True: 2}
 # Operational priority for the STATUS column. Task Status sorts Blocked first
 # (needs intervention), then Ready (actionable), Completed (history), and
 # Deferred (parked). Name is the deterministic tie-breaker inside each status.
-STATE_ORDER = {
-    "blocked": 0,
-    "ready": 1,
-    "active": 1,
-    "completed": 2,
-    "deferred": 3,
-    "stalled": 4,
-    "shelved": 5,
-    "resolved": 6,
-    "false": 0,
-    "unknown": 1,
-    "true": 2,
-}
+STATE_ORDER = {"blocked": 0, "ready": 1, "active": 1, "completed": 2, "deferred": 3, "stalled": 4,
+               "shelved": 5, "resolved": 6, "false": 0, "unknown": 1, "true": 2}
 TASK_STATUS_PRIORITY = ("blocked", "ready", "completed", "deferred")
 # The Registry only ever contains closed Tasks, so its operational label lists
 # the two statuses that can actually appear.
 REGISTRY_TASK_PRIORITY = ("completed", "deferred")
 
-ALL_STATE_PRIORITY = (
-    ("task", "blocked"),
-    ("task", "ready"),
-    ("project", "active"),
-    ("condition", "false"),
-    ("condition", "unknown"),
-    ("project", "stalled"),
-    ("task", "deferred"),
-    ("project", "shelved"),
-    ("condition", "true"),
-    ("task", "completed"),
-    ("project", "resolved"),
-)
+ALL_STATE_PRIORITY = (("task", "blocked"), ("task", "ready"), ("project", "active"), ("condition", "false"),
+                      ("condition", "unknown"), ("project", "stalled"), ("task", "deferred"),
+                      ("project", "shelved"), ("condition", "true"), ("task", "completed"), ("project", "resolved"))
 
 class RegistryPage(QWidget):
     create_requested = pyqtSignal(object)
@@ -97,7 +63,6 @@ class RegistryPage(QWidget):
         root = QVBoxLayout(self)
         page_margins(root)
         root.setSpacing(12)
-
         self._syncing_toolbar = False
         self.toolbar, self.toolbar_layout = toolbar_row()
         self.toolbar_layout.setSpacing(0)
@@ -305,8 +270,7 @@ class RegistryPage(QWidget):
         self._sync_toolbar_geometry()
         self._position_temporal_drawer()
 
-    def shutdown(self) -> None:
-        self.inspector.commit_note(announce=False)
+    def shutdown(self) -> None: self.inspector.commit_note(announce=False)
 
     def flush_notes(self) -> bool: return self.inspector.commit_note()
 
@@ -540,24 +504,12 @@ class RegistryPage(QWidget):
         else: self.table.clearSelection()
 
     def _cells(self, row: dict, keys: list[str]) -> list[tuple[str, str, str]]:
-        colors = {
-            "ready": c("green"),
-            "blocked": c("amber"),
-            "completed": c("blue"),
-            "deferred": c("amber"),
-            "active": c("accent"),
-            "stalled": c("amber"),
-            "shelved": c("faint"),
-            "resolved": c("green"),
-            "true": c("green"),
-            "false": c("red"),
-            "unknown": c("muted"),
-        }
+        colors = {"ready": c("green"), "blocked": c("amber"), "completed": c("blue"), "deferred": c("amber"), "active": c("accent"),
+                  "stalled": c("amber"), "shelved": c("faint"), "resolved": c("green"), "true": c("green"), "false": c("red"), "unknown": c("muted")}
         cells: list[tuple[str, str, str]] = []
         for key in keys:
             if key == "name": cells.append((row["name"], c("text"), "left"))
             elif key == "kind": cells.append((str(row["kind"]).title(), c("muted"), "left"))
-
             elif key == "state":
                 label = (
                     condition_truth_label(row["value"])
@@ -641,10 +593,7 @@ class RegistryPage(QWidget):
         if self.kind is not ref.kind:
             self.kind = ref.kind
             self._selected_ref = None
-            self.segments.select(
-                {None: 0, NodeKind.TASK: 1, NodeKind.PROJECT: 2, NodeKind.CONDITION: 3}[ref.kind],
-                emit=False,
-            )
+            self.segments.select({None: 0, NodeKind.TASK: 1, NodeKind.PROJECT: 2, NodeKind.CONDITION: 3}[ref.kind], emit=False)
             self.sort_key, self.sort_ascending = self._default_sort(self.kind)
             label = self.kind.label.lower()
             self.empty_button.setText(f"Create {label}")
@@ -676,10 +625,8 @@ class RegistryPage(QWidget):
                 if task.is_recurring:
                     # A recurring execution is never reopened. A deferred
                     # outcome can be corrected inside its retention period.
-                    if task.current_state is TaskState.DEFERRED:
-                        menu.addAction("Correct to completed", lambda: self._correct(ref))
-                else:
-                    menu.addAction("Reopen task", lambda: self._reopen(ref))
+                    if task.current_state is TaskState.DEFERRED: menu.addAction("Correct to completed", lambda: self._correct(ref))
+                else: menu.addAction("Reopen task", lambda: self._reopen(ref))
         elif ref.kind is NodeKind.PROJECT:
             project = self.view.snapshot.projects.get(ref.id)
             if project and project.current_state is ProjectState.SHELVED:

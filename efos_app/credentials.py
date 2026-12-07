@@ -17,26 +17,13 @@ _TARGET_PREFIX = "EFOS/"
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
 
-
-class _FileTime(ctypes.Structure):
-    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
-
+class _FileTime(ctypes.Structure): _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
 
 class _CredentialW(ctypes.Structure):
-    _fields_ = [
-        ("Flags", wintypes.DWORD),
-        ("Type", wintypes.DWORD),
-        ("TargetName", wintypes.LPWSTR),
-        ("Comment", wintypes.LPWSTR),
-        ("LastWritten", _FileTime),
-        ("CredentialBlobSize", wintypes.DWORD),
-        ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
-        ("Persist", wintypes.DWORD),
-        ("AttributeCount", wintypes.DWORD),
-        ("Attributes", ctypes.c_void_p),
-        ("TargetAlias", wintypes.LPWSTR),
-        ("UserName", wintypes.LPWSTR),
-    ]
+    _fields_ = [("Flags", wintypes.DWORD), ("Type", wintypes.DWORD), ("TargetName", wintypes.LPWSTR),
+                ("Comment", wintypes.LPWSTR), ("LastWritten", _FileTime), ("CredentialBlobSize", wintypes.DWORD),
+                ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)), ("Persist", wintypes.DWORD), ("AttributeCount", wintypes.DWORD),
+                ("Attributes", ctypes.c_void_p), ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR)]
 
 _PCREDENTIALW = ctypes.POINTER(_CredentialW)
 
@@ -55,12 +42,7 @@ class CredentialVault:
                 self._advapi = ctypes.WinDLL("advapi32", use_last_error=True)
                 self._advapi.CredWriteW.argtypes = [_PCREDENTIALW, wintypes.DWORD]
                 self._advapi.CredWriteW.restype = wintypes.BOOL
-                self._advapi.CredReadW.argtypes = [
-                    wintypes.LPCWSTR,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                    ctypes.POINTER(_PCREDENTIALW),
-                ]
+                self._advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(_PCREDENTIALW)]
                 self._advapi.CredReadW.restype = wintypes.BOOL
                 self._advapi.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
                 self._advapi.CredDeleteW.restype = wintypes.BOOL
@@ -73,8 +55,7 @@ class CredentialVault:
     @property
     def available(self) -> bool: return self._available
 
-    def _target(self, name: str) -> str:
-        return name if name.startswith(_TARGET_PREFIX) else _TARGET_PREFIX + name
+    def _target(self, name: str) -> str: return name if name.startswith(_TARGET_PREFIX) else _TARGET_PREFIX + name
 
     def set(self, name: str, username: str, secret: str) -> bool:
         target = self._target(name)
@@ -132,8 +113,7 @@ class CredentialVault:
                 pass
 
     # Convenience aliases used by OAuth and onboarding.
-    def set_secret(self, name: str, secret: str, username: str = "EFOS") -> bool:
-        return self.set(name, username, secret)
+    def set_secret(self, name: str, secret: str, username: str = "EFOS") -> bool: return self.set(name, username, secret)
 
     def get_secret(self, name: str) -> Optional[str]:
         value = self.get(name)

@@ -16,8 +16,7 @@ class TaskState(StrEnum):
     DEFERRED = "deferred"
 
     @property
-    def label(self) -> str:
-        return {"ready": "Ready", "blocked": "Blocked", "completed": "Completed", "deferred": "Deferred"}[self.value]
+    def label(self) -> str: return {"ready": "Ready", "blocked": "Blocked", "completed": "Completed", "deferred": "Deferred"}[self.value]
 
     @property
     def is_active(self) -> bool: return self in (TaskState.READY, TaskState.BLOCKED)
@@ -34,8 +33,7 @@ class ProjectState(StrEnum):
     RESOLVED = "resolved"
 
     @property
-    def label(self) -> str:
-        return {"active": "Active", "stalled": "Stalled", "shelved": "Shelved", "resolved": "Resolved"}[self.value]
+    def label(self) -> str: return {"active": "Active", "stalled": "Stalled", "shelved": "Shelved", "resolved": "Resolved"}[self.value]
 
     @property
     def is_open(self) -> bool: return self in (ProjectState.ACTIVE, ProjectState.STALLED, ProjectState.SHELVED)
@@ -224,19 +222,16 @@ class Task:
         return self.recurrence.id if self.recurrence is not None else None
 
     @property
-    def has_schedule(self) -> bool:
-        return self.scheduled_start is not None and self.scheduled_end is not None
+    def has_schedule(self) -> bool: return self.scheduled_start is not None and self.scheduled_end is not None
 
     @property
     def has_deadline(self) -> bool: return self.deadline is not None
 
     @property
-    def deadline_date(self) -> date | None:
-        return self.deadline.on_date if self.deadline is not None else None
+    def deadline_date(self) -> date | None: return self.deadline.on_date if self.deadline is not None else None
 
     @property
-    def deadline_time(self) -> time | None:
-        return self.deadline.at_time if self.deadline is not None else None
+    def deadline_time(self) -> time | None: return self.deadline.at_time if self.deadline is not None else None
 
     @property
     def deadline_applies(self) -> bool:
@@ -265,12 +260,10 @@ class Project:
     def has_deadline(self) -> bool: return self.deadline is not None
 
     @property
-    def deadline_date(self) -> date | None:
-        return self.deadline.on_date if self.deadline is not None else None
+    def deadline_date(self) -> date | None: return self.deadline.on_date if self.deadline is not None else None
 
     @property
-    def deadline_time(self) -> time | None:
-        return self.deadline.at_time if self.deadline is not None else None
+    def deadline_time(self) -> time | None: return self.deadline.at_time if self.deadline is not None else None
 
 @dataclass(slots=True)
 class Condition:
@@ -319,11 +312,9 @@ class WorkspaceSnapshot:
         if ref.kind is NodeKind.PROJECT: return ref.id in self.projects
         return ref.id in self.conditions
 
-    def task_condition_ids(self, task_id: str) -> set[str]:
-        return set(self.task_preconditions.get(task_id, set()))
+    def task_condition_ids(self, task_id: str) -> set[str]: return set(self.task_preconditions.get(task_id, set()))
 
-    def project_condition_ids(self, project_id: str) -> set[str]:
-        return set(self.project_preconditions.get(project_id, set()))
+    def project_condition_ids(self, project_id: str) -> set[str]: return set(self.project_preconditions.get(project_id, set()))
 
     def preconditions_for(self, ref: NodeRef) -> set[str]:
         if ref.kind is NodeKind.TASK: return self.task_condition_ids(ref.id)
@@ -343,8 +334,7 @@ class WorkspaceSnapshot:
             if condition_id in condition_ids: result.append(NodeRef(NodeKind.PROJECT, project_id))
         return result
 
-    def dependency_count(self, ref: NodeRef) -> int:
-        return len(self.preconditions_for(ref)) + len(self.prerequisites_for(ref))
+    def dependency_count(self, ref: NodeRef) -> int: return len(self.preconditions_for(ref)) + len(self.prerequisites_for(ref))
 
     def downstream_targets(self, ref: NodeRef) -> set[NodeRef]:
         """Transitive entities that list ``ref`` as a prerequisite."""
@@ -429,8 +419,7 @@ class EntityStatus:
     @property
     def ratio(self) -> float: return self.satisfied / self.total if self.total else 0.0
 
-    def unresolved_preconditions(self) -> list[str]:
-        return [key for key, value in self.precondition_values.items() if value is not True]
+    def unresolved_preconditions(self) -> list[str]: return [key for key, value in self.precondition_values.items() if value is not True]
 
 @dataclass(slots=True)
 class Evaluation:
@@ -515,11 +504,7 @@ class CalendarItem:
     state: str = ""
     read_only: bool = False
     detail: str = ""
-    # Local Tasks, Project Deadlines, and Task Deadlines are openable; external
-    # Google events are read-only. ``target`` carries the exact entity kind so a
-    # Project Deadline follows the existing Project navigation path.
     target: NodeRef | None = None
-    # False for a date-only Deadline, so the Calendar never invents a time.
     has_time: bool = True
 
 @dataclass(slots=True)
@@ -558,5 +543,4 @@ PUBLIC_TABLES = (
     "calendar_events",
 )
 
-def refs_names(snapshot: WorkspaceSnapshot, refs: Iterable[NodeRef]) -> list[str]:
-    return [snapshot.get_name(ref) for ref in refs]
+def refs_names(snapshot: WorkspaceSnapshot, refs: Iterable[NodeRef]) -> list[str]: return [snapshot.get_name(ref) for ref in refs]

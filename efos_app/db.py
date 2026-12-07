@@ -24,92 +24,39 @@ from psycopg2 import errors as pg_errors
 from psycopg2 import pool, sql
 from psycopg2.extras import RealDictCursor
 from .config import AppConfig, DbProfile, SCHEMA_VERSION, resource_path
-from .errors import (
-    DatabaseConnectionError,
-    ProvisioningRequiredError,
-    ReadOnlyQueryError,
-    SchemaValidationError,
-)
+from .errors import DatabaseConnectionError, ProvisioningRequiredError, ReadOnlyQueryError, SchemaValidationError
 from .models import ConnectionStatus
 
 log = logging.getLogger(__name__)
 
 EFOS_TABLES = frozenset(
-    {
-        "schema_meta",
-        "conditions",
-        "notes",
-        "tasks",
-        "recurrence_series",
-        "recurrence_series_availability",
-        "recurrence_series_preconditions",
-        "recurrence_series_prerequisites",
-        "projects",
-        "task_preconditions",
-        "project_preconditions",
-        "task_prerequisites",
-        "project_prerequisites",
-        "task_notes",
-        "project_notes",
-        "condition_notes",
-        "task_availability_windows",
-        "events",
-        "assistant_threads",
-        "assistant_messages",
-        "custom_queries",
-        "calendar_accounts",
-        "calendar_events",
-    }
+    {"schema_meta", "conditions", "notes", "tasks", "recurrence_series", "recurrence_series_availability",
+     "recurrence_series_preconditions", "recurrence_series_prerequisites", "projects", "task_preconditions",
+     "project_preconditions", "task_prerequisites", "project_prerequisites", "task_notes", "project_notes",
+     "condition_notes", "task_availability_windows", "events", "assistant_threads", "assistant_messages",
+     "custom_queries", "calendar_accounts", "calendar_events"}
 )
 
-EFOS_ENUMS: dict[str, list[str]] = {
-    "project_state": ["active", "stalled", "shelved", "resolved"],
-    "task_state": ["ready", "blocked", "completed", "deferred"],
-    "recurrence_frequency": ["daily", "weekly", "monthly", "yearly"],
-}
+EFOS_ENUMS: dict[str, list[str]] = {"project_state": ["active", "stalled", "shelved", "resolved"],
+                                    "task_state": ["ready", "blocked", "completed", "deferred"],
+                                    "recurrence_frequency": ["daily", "weekly", "monthly", "yearly"]}
 
 EFOS_TRIGGERS = frozenset(
-    {
-        "auto_project_fsm_history",
-        "auto_task_fsm_history",
-        "refresh_note_timestamp",
-        "touch_custom_query_timestamp",
-        "touch_assistant_thread_timestamp",
-        "touch_recurrence_series_timestamp",
-        "events_immutable_update_delete",
-        "validate_task_status_before_update",
-        "validate_project_resolved_before_update",
-        "project_preconditions_sync_flag",
-        "project_prerequisites_sync_flag",
-    }
+    {"auto_project_fsm_history", "auto_task_fsm_history", "refresh_note_timestamp",
+     "touch_custom_query_timestamp", "touch_assistant_thread_timestamp",
+     "touch_recurrence_series_timestamp", "events_immutable_update_delete",
+     "validate_task_status_before_update", "validate_project_resolved_before_update",
+     "project_preconditions_sync_flag", "project_prerequisites_sync_flag"}
 )
 
 EFOS_INDEXES = frozenset(
-    {
-        "idx_tasks_schedule",
-        "idx_tasks_deadline",
-        "idx_tasks_state",
-        "idx_tasks_series",
-        "idx_tasks_finalize",
-        "idx_task_availability_task",
-        "idx_projects_state",
-        "idx_projects_deadline",
-        "idx_recurrence_series_active",
-        "idx_events_occurred",
-        "idx_events_entity",
-        "idx_assistant_messages_thread",
-        "idx_assistant_threads_updated",
-        "idx_custom_queries_sort",
-        "idx_calendar_events_window",
-        "idx_calendar_events_account",
-        "project_prerequisites_project_source_uq",
-        "project_prerequisites_task_source_uq",
-        "task_prerequisites_project_source_uq",
-        "task_prerequisites_task_source_uq",
-        "recurrence_series_current_task_uq",
-        "recurrence_template_prerequisites_project_source_uq",
-        "recurrence_template_prerequisites_task_source_uq",
-    }
+    {"idx_tasks_schedule", "idx_tasks_deadline", "idx_tasks_state", "idx_tasks_series", "idx_tasks_finalize",
+     "idx_task_availability_task", "idx_projects_state", "idx_projects_deadline", "idx_recurrence_series_active",
+     "idx_events_occurred", "idx_events_entity", "idx_assistant_messages_thread", "idx_assistant_threads_updated",
+     "idx_custom_queries_sort", "idx_calendar_events_window", "idx_calendar_events_account",
+     "project_prerequisites_project_source_uq", "project_prerequisites_task_source_uq",
+     "task_prerequisites_project_source_uq", "task_prerequisites_task_source_uq", "recurrence_series_current_task_uq",
+     "recurrence_template_prerequisites_project_source_uq", "recurrence_template_prerequisites_task_source_uq"}
 )
 
 EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
@@ -155,16 +102,7 @@ EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
     "recurrence_series_availability": {"id", "series_id", "weekday", "start_minute", "end_minute"},
     "recurrence_series_preconditions": {"series_id", "condition_id"},
     "recurrence_series_prerequisites": {"id", "series_id", "source_task_id", "source_project_id"},
-    "projects": {
-        "id",
-        "name",
-        "current_state",
-        "previous_state",
-        "resolution_conditions_unknown",
-        "created_at",
-        "deadline_date",
-        "deadline_time",
-    },
+    "projects": {"id", "name", "current_state", "previous_state", "resolution_conditions_unknown", "created_at", "deadline_date", "deadline_time"},
     "conditions": {"id", "display_name", "evaluation_state", "created_at"},
     "task_preconditions": {"task_id", "condition_id"},
     "project_preconditions": {"project_id", "condition_id"},
@@ -177,34 +115,13 @@ EFOS_REQUIRED_COLUMNS: dict[str, set[str]] = {
     "assistant_messages": {"id", "thread_id", "role", "content", "metadata", "created_at"},
     "custom_queries": {"id", "label", "prompt", "favorite", "sort_index", "created_at", "updated_at"},
     "calendar_accounts": {"id", "calendar_id", "last_sync_at", "sync_token", "sync_status", "last_error"},
-    "calendar_events": {
-        "id",
-        "account_id",
-        "calendar_id",
-        "summary",
-        "description",
-        "location",
-        "start_at",
-        "end_at",
-        "all_day",
-        "status",
-    },
+    "calendar_events": {"id", "account_id", "calendar_id", "summary", "description", "location", "start_at", "end_at", "all_day", "status"},
 }
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-# Supported migration predecessors. The 2.2.0 migration retires
-# task_recurrence_rules in favour of recurrence_series and its template tables;
-# the 2.3.0 migration adds the optional Task/Project Deadline columns; the 2.4.0
-# migration moves recurring Deadlines into the Series template and removes the
-# old "no Deadline on a recurring Task" restriction.
 EFOS_TABLES_V2_1 = frozenset(
-    (EFOS_TABLES - {
-        "recurrence_series",
-        "recurrence_series_availability",
-        "recurrence_series_preconditions",
-        "recurrence_series_prerequisites",
-    })
+    (EFOS_TABLES - {"recurrence_series", "recurrence_series_availability", "recurrence_series_preconditions", "recurrence_series_prerequisites"})
     | {"task_recurrence_rules"}
 )
 EFOS_TABLES_V2_0 = frozenset(EFOS_TABLES_V2_1 - {"task_availability_windows"})
@@ -496,37 +413,25 @@ def migrate_schema(cur: Any, existing_tables: set[str]) -> bool:
     applied = False
     if version == SCHEMA_VERSION_V2_0 and existing == set(EFOS_TABLES_V2_0):
         cur.execute(MIGRATION_2_1_0_SQL)
-        cur.execute(
-            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
-            (SCHEMA_VERSION_V2_1,),
-        )
+        cur.execute("UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'", (SCHEMA_VERSION_V2_1,))
         existing = set(EFOS_TABLES_V2_1)
         version = SCHEMA_VERSION_V2_1
         applied = True
     if version == SCHEMA_VERSION_V2_1 and existing == set(EFOS_TABLES_V2_1):
         cur.execute(MIGRATION_2_2_0_SQL)
-        cur.execute(
-            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
-            (SCHEMA_VERSION_V2_2,),
-        )
+        cur.execute("UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'", (SCHEMA_VERSION_V2_2,))
         existing = set(EFOS_TABLES_V2_2)
         version = SCHEMA_VERSION_V2_2
         applied = True
     if version == SCHEMA_VERSION_V2_2 and existing == set(EFOS_TABLES_V2_2):
         cur.execute(MIGRATION_2_3_0_SQL)
-        cur.execute(
-            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
-            (SCHEMA_VERSION_V2_3,),
-        )
+        cur.execute("UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'", (SCHEMA_VERSION_V2_3,))
         existing = set(EFOS_TABLES_V2_3)
         version = SCHEMA_VERSION_V2_3
         applied = True
     if version == SCHEMA_VERSION_V2_3 and existing == set(EFOS_TABLES_V2_3):
         cur.execute(MIGRATION_2_4_0_SQL)
-        cur.execute(
-            "UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'",
-            (SCHEMA_VERSION,),
-        )
+        cur.execute("UPDATE public.schema_meta SET value = %s WHERE key = 'schema_version'", (SCHEMA_VERSION,))
         applied = True
     return applied
 
@@ -559,12 +464,10 @@ def schema_sql_text() -> str:
     lines = [line for line in text.splitlines() if not line.lstrip().startswith("\\")]
     return "\n".join(lines)
 
-
 def connect_target(profile: DbProfile, timeout: int = 5) -> Any:
     try: return psycopg2.connect(profile.dsn(timeout=timeout))
     except psycopg2.Error as exc:
         raise DatabaseConnectionError(f"PostgreSQL at {profile.display} is unreachable: {_clean_db_error(exc)}") from exc
-
 
 def test_connection(profile: DbProfile) -> tuple[bool, str]:
     try:
@@ -614,12 +517,7 @@ def _verify_target(target: DbProfile) -> None:
         with conn.cursor() as cur: verify_schema(cur)
     finally: conn.close()
 
-def ensure_database(
-    config: AppConfig | None = None,
-    *,
-    admin_profile: DbProfile | None = None,
-    target_profile: DbProfile | None = None,
-) -> None:
+def ensure_database(config: AppConfig | None = None, *, admin_profile: DbProfile | None = None, target_profile: DbProfile | None = None) -> None:
     """Create, initialize, and verify the target database.
 
     Raises ProvisioningRequiredError when the admin role lacks CREATEDB and the
@@ -684,8 +582,7 @@ def ensure_database(
                 # the runtime role is intentionally low-privilege.
                 probe.close()
                 profiles = [target]
-                if (admin.user, admin.host, admin.port) != (target.user, target.host, target.port):
-                    profiles.append(admin)
+                if (admin.user, admin.host, admin.port) != (target.user, target.host, target.port): profiles.append(admin)
                 last_error: str = ""
                 migrated = False
                 migration_profile: DbProfile | None = None
@@ -715,10 +612,7 @@ def ensure_database(
                         ],
                     )
                 _verify_target(target)
-                if (
-                    migration_profile is not None
-                    and migration_profile.user != target.user
-                ):
+                if (migration_profile is not None and migration_profile.user != target.user):
                     _grant_application_role(migration_profile, target, created=False)
                 return
             if existing:
@@ -805,8 +699,7 @@ def ensure_database(
                         "database or remove the partial EFOS objects, then relaunch.",
                         [f"Missing table: public.{name}" for name in missing],
                     )
-                if migrated:
-                    log.info("Migrated EFOS schema in %s to %s", target.display, SCHEMA_VERSION)
+                if migrated: log.info("Migrated EFOS schema in %s to %s", target.display, SCHEMA_VERSION)
             verify_schema(cur)
         conn.commit()
     except SchemaValidationError:
@@ -833,19 +726,11 @@ def _grant_application_role(admin: DbProfile, target: DbProfile, *, created: boo
                         f"The application role {target.user!r} does not exist and no "
                         "password was supplied to create it."
                     )
-                cur.execute(
-                    sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
-                        sql.Identifier(target.user), sql.Literal(target.password)
-                    )
-                )
+                cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(target.user), sql.Literal(target.password)))
             elif target.password:
                 # The wizard owns the application role password; align it so the
                 # saved runtime credentials are usable immediately.
-                cur.execute(
-                    sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
-                        sql.Identifier(target.user), sql.Literal(target.password)
-                    )
-                )
+                cur.execute(sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(sql.Identifier(target.user), sql.Literal(target.password)))
             role = quote_identifier(target.user)
             cur.execute(f"GRANT CONNECT ON DATABASE {quote_identifier(target.database)} TO {role}")
             cur.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
@@ -943,14 +828,7 @@ def verify_schema(cur: Any) -> None:
 class Database:
     """Thread-safe pool with explicit startup validation."""
 
-    def __init__(
-        self,
-        config: AppConfig,
-        *,
-        profile: DbProfile | None = None,
-        minconn: int = 1,
-        maxconn: int = 8,
-    ):
+    def __init__(self, config: AppConfig, *, profile: DbProfile | None = None, minconn: int = 1, maxconn: int = 8):
         self.config = config
         self.profile = profile or config.profile
         self._pool: pool.ThreadedConnectionPool | None = None
@@ -1042,17 +920,9 @@ class Database:
             finally: conn.close()
             return ConnectionStatus(True, self.profile.host, self.profile.port, self.profile.database)
         except psycopg2.Error as exc:
-            return ConnectionStatus(
-                False,
-                self.profile.host,
-                self.profile.port,
-                self.profile.database,
-                _clean_db_error(exc),
-            )
+            return ConnectionStatus(False, self.profile.host, self.profile.port, self.profile.database, _clean_db_error(exc))
 
-    def run_readonly_query(
-        self, sql: str, *, max_rows: int = 200, timeout_ms: int = 8000
-    ) -> tuple[list[str], list[dict[str, Any]]]:
+    def run_readonly_query(self, sql: str, *, max_rows: int = 200, timeout_ms: int = 8000) -> tuple[list[str], list[dict[str, Any]]]:
         validated = validate_readonly_sql(sql)
         limited = _LIMIT_RE.sub("", validated).rstrip().rstrip(";")
         wrapped = (f"SELECT * FROM (\n{limited}\n) AS efos_rag_result LIMIT {int(max_rows)}")
@@ -1097,14 +967,7 @@ def validate_readonly_sql(sql: str) -> str:
     lower = normalized.lower()
     if any(
         token in lower
-        for token in (
-            "information_schema",
-            "pg_catalog",
-            "pg_",
-            "current_setting(",
-            "set_config(",
-            "dblink",
-        )
+        for token in ("information_schema", "pg_catalog", "pg_", "current_setting(", "set_config(", "dblink")
     ):
         raise ReadOnlyQueryError("System catalogs are outside the EFOS query surface.")
     return normalized
