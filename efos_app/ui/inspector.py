@@ -6,20 +6,20 @@ Schedule, Recurrence) to an attached TemporalDrawer.
 """
 from __future__ import annotations
 from datetime import datetime, timedelta
-from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QDateTime, QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
                              QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..errors import EFOSError
-from ..formatting import deadline_span, fmt_date, fmt_datetime, schedule_span, truncate
+from ..formatting import deadline_span, fmt_date, fmt_datetime, schedule_span
 from ..logic import availability_state_text, availability_summary, condition_truth_label, gate_summary
 from ..models import NodeKind, NodeRef, ProjectState, Task, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import AvailabilityDialog, DeadlineDialog, RecurrenceDialog, ScheduleConflictDialog, confirm_dialog
 from .icons import icon
 from .theme import c, fs, rgba
-from .widgets import Badge, Divider, IconButton, SectionLabel
+from .widgets import Badge, Divider, ElidedLabel, IconButton, SectionLabel
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
     while layout.count():
@@ -39,7 +39,22 @@ class NoteEdit(QPlainTextEdit):
         super().focusOutEvent(event)
         self.focus_lost.emit()
 
-class TemporalDrawer(QFrame):
+class _ClickRaiseFrame(QFrame):
+    """QFrame that raises itself to the top of its sibling stack on any mouse press."""
+
+    def _enable_click_raise(self) -> None:
+        self.installEventFilter(self)
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # type: ignore[no-untyped-def]
+        if event.type() == QEvent.Type.ChildAdded and isinstance(event.child(), QWidget):
+            event.child().installEventFilter(self)
+        elif event.type() == QEvent.Type.MouseButtonPress:
+            self.raise_()
+        return super().eventFilter(watched, event)
+
+class TemporalDrawer(_ClickRaiseFrame):
     """Slide-out drawer holding Availability, Schedule, Recurrence, and Deadline."""
 
     mutated = pyqtSignal(str)
@@ -87,6 +102,7 @@ class TemporalDrawer(QFrame):
         width_strut.setFixedSize(328, 0)
         outer.addWidget(width_strut)
         self.hide()
+        self._enable_click_raise()
 
     def _close_drawer(self) -> None:
         self.hide()
@@ -427,7 +443,7 @@ class TemporalDrawer(QFrame):
             return
         self.mutated.emit("Recurrence removed")
 
-class FlowGuideDrawer(QFrame):
+class FlowGuideDrawer(_ClickRaiseFrame):
     """Drop-down guide card explaining the dependency model and canvas gestures."""
     closed = pyqtSignal()
 
@@ -444,7 +460,6 @@ class FlowGuideDrawer(QFrame):
         outer.setContentsMargins(16, 12, 16, 14)
         outer.setSpacing(6)
         outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
-
         top = QHBoxLayout()
         top.setSpacing(6)
         glyph = QLabel()
@@ -460,7 +475,6 @@ class FlowGuideDrawer(QFrame):
         close_btn.clicked.connect(self._close)
         top.addWidget(close_btn)
         outer.addLayout(top)
-
         outer.addSpacing(2)
         outer.addWidget(SectionLabel("Dependency model"))
         model = QLabel(
@@ -473,7 +487,6 @@ class FlowGuideDrawer(QFrame):
         model.setFixedWidth(328)
         model.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
         outer.addWidget(model)
-
         outer.addSpacing(6)
         outer.addWidget(SectionLabel("Canvas gestures"))
         guide = QLabel(
@@ -489,7 +502,6 @@ class FlowGuideDrawer(QFrame):
         guide.setFixedWidth(328)
         guide.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
         outer.addWidget(guide)
-
         gestures = QLabel(
             "Wheel: zoom · Middle-drag: pan · Double-click an edge or press Delete: "
             "remove a dependency · Drag from the right-hand port to connect."
@@ -499,6 +511,7 @@ class FlowGuideDrawer(QFrame):
         gestures.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
         outer.addWidget(gestures)
         self.hide()
+        self._enable_click_raise()
 
     def _close(self) -> None:
         self.hide()
@@ -1040,12 +1053,7 @@ class InspectorPanel(QFrame):
                 row_layout = QHBoxLayout(row_frame)
                 row_layout.setContentsMargins(0, 2, 0, 2)
                 row_layout.setSpacing(6)
-                name = _wrap_label(
-                    QLabel(
-                        f"{target.kind.label} · "
-                        f"{truncate(self.view.snapshot.get_name(target), 28)}"
-                    )
-                )
+                name = ElidedLabel(f"{target.kind.label} · {self.view.snapshot.get_name(target)}")
                 name.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px;")
                 row_layout.addWidget(name, 1)
                 remove = IconButton("close", "Detach precondition", size=12)
@@ -1106,11 +1114,10 @@ class InspectorPanel(QFrame):
                 layout = QHBoxLayout(row)
                 layout.setContentsMargins(0, 2, 0, 2)
                 layout.setSpacing(6)
-                badge = Badge(condition_truth_label(value),
-                              "true" if value is True else ("false" if value is False else "unknown"))
+                badge = Badge(condition_truth_label(value), "true" if value is True else ("false" if value is False else "unknown"))
                 badge.setMinimumWidth(62)
                 layout.addWidget(badge)
-                name = _wrap_label(QLabel(truncate(condition.display_name, 28)))
+                name = ElidedLabel(condition.display_name)
                 name.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px;")
                 layout.addWidget(name, 1)
                 if editable:
@@ -1131,14 +1138,10 @@ class InspectorPanel(QFrame):
                 badge = Badge("TRUE" if value else "FALSE", "true" if value else "false")
                 badge.setMinimumWidth(52)
                 layout.addWidget(badge)
-                text = _wrap_label(
-                    QLabel(
-                        f"{source.kind.label} · "
-                        f"{truncate(snapshot.get_name(source), 24)}"
-                    )
-                )
+                full_name = f"{source.kind.label} · {snapshot.get_name(source)}"
+                text = ElidedLabel(full_name)
                 text.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px;")
-                text.setToolTip(f"Current state: {snapshot.get_state(source)}")
+                text.setToolTip(f"{full_name}\nCurrent state: {snapshot.get_state(source)}")
                 layout.addWidget(text, 1)
                 if editable:
                     remove = IconButton("close", "Detach prerequisite", size=12)

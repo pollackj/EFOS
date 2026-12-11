@@ -1,7 +1,7 @@
 """Overview and the primary Dashboard workspace with Manage and Flow tabs."""
 from __future__ import annotations
 from datetime import datetime, timedelta
-from PyQt6.QtCore import QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
@@ -547,7 +547,6 @@ class DashboardPage(QWidget):
         self.flow.mutated.connect(self._flow_mutated)
         self.flow.toast_requested.connect(self.toast_requested)
         self.flow.selection_changed.connect(self._on_flow_selection)
-
         root = QVBoxLayout(self)
         page_margins(root)
         root.setSpacing(12)
@@ -560,7 +559,6 @@ class DashboardPage(QWidget):
         left_tb_layout = QHBoxLayout(self.left_toolbar)
         left_tb_layout.setContentsMargins(0, 0, 0, 0)
         left_tb_layout.setSpacing(8)
-
         self.tabs = SegmentedControl(["Manage", "Flow"])
         self.tabs.setMinimumHeight(30)
         self.tabs.setFixedWidth(168)
@@ -574,15 +572,13 @@ class DashboardPage(QWidget):
             f"color: {c('text')}; font-family: 'Segoe UI Variable Display'; "
             f"font-size: {fs(18)}px; font-weight: 650;"
         )
-
         left_tb_layout.addWidget(self.canvas_title)
         left_tb_layout.addStretch(1)
 
         # Right flank of left toolbar: fixed width matching tabs (168 px) so
         # canvas_title stays dead-center over the left frame on both tabs.
         self.left_right_flank = QWidget()
-        self.left_right_flank.setFixedWidth(204)
-
+        self.left_right_flank.setFixedWidth(222)
         flank_layout = QHBoxLayout(self.left_right_flank)
         flank_layout.setContentsMargins(0, 0, 0, 0)
         flank_layout.setSpacing(0)
@@ -602,12 +598,10 @@ class DashboardPage(QWidget):
         right_tb_layout = QHBoxLayout(self.right_toolbar)
         right_tb_layout.setContentsMargins(0, 0, 0, 0)
         right_tb_layout.setSpacing(8)
-
         self.new_button = NewEntityButton()
         self.new_button.create_requested.connect(self.create_requested)
         right_tb_layout.addWidget(self.new_button)
         right_tb_layout.addStretch(1)
-
         self.link_toggle = LabeledPillToggle("Link", "Unlink", checked=self.linked_selection)
         self.link_toggle.setToolTip(
             "Link: Manage and Flow share one Inspector selection\n"
@@ -615,7 +609,6 @@ class DashboardPage(QWidget):
         )
         self.link_toggle.toggled.connect(self.set_linked_selection)
         right_tb_layout.addWidget(self.link_toggle)
-
         self.toolbar_layout.addWidget(self.right_toolbar)
         root.addWidget(self.toolbar)
         self.stack = QStackedWidget()
@@ -625,7 +618,7 @@ class DashboardPage(QWidget):
         self.stack.addWidget(self.flow)
         self._wire_toolbar_splitters()
         self._sync_toolbar()
-        self.flow_guide = FlowGuideDrawer(self)
+        self.flow_guide = FlowGuideDrawer(self.flow)
         self.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
 
     # ---------------------------------------------------------------- toolbar
@@ -713,8 +706,6 @@ class DashboardPage(QWidget):
         for splitter in (getattr(self, "splitter", None), self.flow.splitter):
             if splitter is None: continue
             splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
-        self.flow_guide = FlowGuideDrawer(self)
-        self.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
 
     # ------------------------------------------------------------ flow state
     def capture_flow_state(self) -> dict | None:
@@ -747,11 +738,12 @@ class DashboardPage(QWidget):
         else: self.flow_guide.hide()
 
     def _position_flow_guide(self) -> None:
-        if not hasattr(self, "flow_guide") or not hasattr(self, "help_button"): return
+        if not hasattr(self, "flow_guide") or not hasattr(self, "flow"): return
         self.flow_guide.adjustSize()
-        btn_bottom_right = self.help_button.mapTo(self, self.help_button.rect().bottomRight())
-        x = max(8, btn_bottom_right.x() - self.flow_guide.width())
-        y = btn_bottom_right.y() + 8
+        canvas_shell = self.flow.canvas_shell
+        canvas_top_right = canvas_shell.mapTo(self.flow, canvas_shell.rect().topRight())
+        x = max(8, canvas_top_right.x() + 1 - self.flow_guide.width())
+        y = canvas_top_right.y()
         self.flow_guide.move(x, y)
         if self.flow_guide.isVisible(): self.flow_guide.raise_()
 

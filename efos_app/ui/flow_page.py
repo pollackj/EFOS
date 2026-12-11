@@ -41,6 +41,7 @@ class FlowWorkspace(QWidget):
         splitter = InspectorSplitter()
         canvas_shell = QFrame()
         canvas_shell.setObjectName("GraphCanvasShell")
+        self.canvas_shell = canvas_shell
         canvas_layout = QVBoxLayout(canvas_shell)
         canvas_layout.setContentsMargins(1, 1, 1, 1)
         canvas_layout.setSpacing(0)
@@ -216,8 +217,9 @@ class FlowWorkspace(QWidget):
         if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
         self.temporal_drawer.adjustSize()
         insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
+        canvas_bottom = self.canvas_shell.mapTo(self, self.canvas_shell.rect().bottomLeft()).y() + 1
         x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 20)
-        y = max(8, self.height() - self.temporal_drawer.height() - 8)
+        y = max(8, canvas_bottom - self.temporal_drawer.height())
         self.temporal_drawer.move(x, y)
         if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()
 

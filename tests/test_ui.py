@@ -194,19 +194,16 @@ def test_registry_typed_sorting_and_autocomplete(service, qapp):
     assert registry.table.item(1, 0).text() == "Gamma done"
     assert registry.table.item(2, 0).text() == "Alpha deferred"
     assert "▲" in registry.table.horizontalHeaderItem(1).text()
-
     registry._sort_by_column(1)  # STATUS flips to descending
     qapp.processEvents()
     states = [registry.table.item(row, 1).text() for row in range(registry.table.rowCount())]
     assert states == list(reversed(default_states))
     assert registry.table.horizontalHeaderItem(1).text().endswith("▼")
-
     registry._sort_by_column(1)  # and back to the operational ascending order
     qapp.processEvents()
     states = [registry.table.item(row, 1).text() for row in range(registry.table.rowCount())]
     assert states == default_states
     assert registry.table.horizontalHeaderItem(1).text().endswith("▲")
-
     registry._sort_by_column(2)  # conditions numeric count
     qapp.processEvents()
     counts = [int(registry.table.item(row, 2).text()) for row in range(registry.table.rowCount())]
@@ -247,12 +244,10 @@ def test_assistant_launchpad_presets_custom_and_priority(service, qapp):
     assert chat.launch_scroll.isVisible()
     texts = _buttons(chat)
     for preset in ("Which Tasks are ready now?", "List active Projects", "What conditions are unknown?", PRIORITY_PROMPT): assert preset in texts
-
     service.create_custom_query("Overdue Audit", "A long backend instruction payload")
     chat.refresh(window.view)
     qapp.processEvents()
     assert "Overdue Audit" in _buttons(chat)
-
     chat._submit(PRIORITY_PROMPT)
     for _ in range(200):
         qapp.processEvents()
@@ -284,15 +279,7 @@ def test_calendar_four_views_and_stale_warning(service, qapp):
         assert calendar.stack.currentIndex() == index
         assert calendar.mode == mode
     assert len(calendar.month_view.cells) == 42
-
-    service.repo.save_calendar_account(
-        "google",
-        "user@example.com",
-        "primary",
-        status="stale",
-        last_sync_at=start - timedelta(days=2),
-        error="offline",
-    )
+    service.repo.save_calendar_account("google", "user@example.com", "primary", status="stale", last_sync_at=start - timedelta(days=2), error="offline")
     calendar._refresh_sync_state()
     assert calendar.warning.text().startswith("Sync Unavailable — Data Stale as of")
     window.close()
@@ -324,6 +311,25 @@ def test_calendar_month_overflow_counter(service, qapp):
     qapp.processEvents()
     labels = _labels(window.calendar.month_view)
     assert any(text.startswith("+") and text.endswith("more") for text in labels)
+    window.close()
+    qapp.processEvents()
+
+def test_inspector_dependency_rows_use_available_width(service, qapp):
+    prereq = service.create_task("Obtain complete service history records")
+    project = service.create_project("Inspection & Maintenance")
+    service.connect(NodeRef(NodeKind.TASK, prereq), NodeRef(NodeKind.PROJECT, project))
+    window = _window(service, qapp, "dep_elide.json")
+    window._settings_width_changed(420)
+    window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
+    qapp.processEvents()
+    inspector = window.dashboard.manage_inspector
+    dep_labels = [
+        label for label in inspector.findChildren(QLabel)
+        if "Obtain complete service" in label.text()
+    ]
+    assert dep_labels
+    assert "Obtain complete service history records" in dep_labels[0].text()
+    assert inspector.scroll.horizontalScrollBar().maximum() == 0
     window.close()
     qapp.processEvents()
 
@@ -419,13 +425,11 @@ def test_canvas_port_drag_creates_precondition(service, qapp):
 def test_registry_sort_value_and_null_created_semantics():
     from efos_app.ui.registry_page import RegistryPage
     class SortingProbe: pass
-
     page = SortingProbe()
     page.sort_key = "value"
     page.sort_ascending = True
     rows = [{"value": True}, {"value": None}, {"value": False}]
     assert [row["value"] for row in RegistryPage._sorted(page, rows)] == [False, None, True]
-
     stamp = datetime(2026, 11, 9, 10, 0)
     page.sort_key = "created"
     page.sort_ascending = True
@@ -451,7 +455,6 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
     window = _window(service, qapp, "theme.json")
     settle()
     window.dashboard.show_flow()
-
     start_value = current_theme_value()
     assert start_value in APPEARANCE_VALUES
     assert not hasattr(window.title_bar, "theme_button")
@@ -464,14 +467,12 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
     assert window.centralWidget() is not None
     assert not window.grab().isNull()
     settle()
-
     window.change_theme_value(2)
     qapp.processEvents()
     assert current_theme_value() == 2
     assert load_ui_state().get("theme_value") == 2
     assert load_ui_state().get("theme") == preset_name(2) == "graphite"
     settle()
-
     window.change_theme_value(5)
     qapp.processEvents()
     assert current_theme_value() == 4
@@ -487,7 +488,6 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
     window.change_theme_value(40)
     qapp.processEvents()
     assert current_theme_value() == 4
-
     settle()
     window.change_theme_value(start_value)
     qapp.processEvents()
@@ -499,7 +499,6 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
 def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QComboBox, QSizePolicy
-
     project = service.create_project("Undefined project")
     window = _window(service, qapp, "undefined_project.json")
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
@@ -519,14 +518,8 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     assert "PREREQUISITES · 2VL INTERNAL STATES" not in labels
     assert any("DEPENDENCIES" in text for text in labels)
     assert "Previous" not in labels
-    assert (
-        inspector.scroll.horizontalScrollBarPolicy()
-        == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    )
-    assert (
-        inspector.scroll.verticalScrollBarPolicy()
-        == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-    )
+    assert (inspector.scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    assert (inspector.scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     # Delete lives below NOTE at the very bottom of the content column.
     def layout_index(widget) -> int:
         for index in range(inspector.content.count()):
@@ -548,17 +541,33 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     inspector = window.dashboard.manage_inspector
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
     assert inspector.host.width() <= inspector.scroll.viewport().width() + 1
+
     # The narrowest persisted width still wraps and elides instead of scrolling.
     window._settings_width_changed(360)
     qapp.processEvents()
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
     assert inspector.host.width() <= inspector.scroll.viewport().width() + 1
+
+    # Dependency rows elide to the available Inspector width rather than a fixed character slice.
+    prereq = service.create_task("Obtain complete service history records")
+    service.connect(NodeRef(NodeKind.TASK, prereq), NodeRef(NodeKind.PROJECT, project))
+    window.refresh_all()
+    window._settings_width_changed(420)
+    window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
+    qapp.processEvents()
+    inspector = window.dashboard.manage_inspector
+    dep_labels = [
+        label for label in inspector.findChildren(QLabel)
+        if "Obtain complete service" in label.text()
+    ]
+    assert dep_labels
+    assert "Obtain complete service history records" in dep_labels[0].text()
+    assert inspector.scroll.horizontalScrollBar().maximum() == 0
     window.close()
     qapp.processEvents()
 
 def test_settings_persist_landing_view_width_and_flow_auto_layout(service, qapp):
     from efos_app.config import load_ui_state
-
     service.create_project("Settings project")
     window = _window(service, qapp, "settings.json")
     window._settings_landing_changed("Flow")
@@ -571,7 +580,6 @@ def test_settings_persist_landing_view_width_and_flow_auto_layout(service, qapp)
     assert state.get("inspector_width") == 400
     window.close()
     qapp.processEvents()
-
     reopened = _window(service, qapp, "settings_reopened.json")
     qapp.processEvents()
     assert reopened.stack.currentIndex() == 1
@@ -773,7 +781,6 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     assert dialog.always.isChecked()
     dialog._validate()
     assert dialog.values() == []
-
     dialog.always.setChecked(False)
     assert len(dialog._rows) == 1
     row = dialog._rows[0]
@@ -789,7 +796,6 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     service.save_task_availability(task, values)
     stored = service.load_view().snapshot.tasks[task]
     assert stored.has_custom_availability is True
-
     window = _window(service, qapp, "availability.json")
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, task))
     qapp.processEvents()
@@ -1624,7 +1630,6 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     assert "Deadline" in labels
     assert any("14:30" in text for text in labels)
     assert inspector.drawer_bar.isVisible()
-
     inspector.drawer_button.click()
     qapp.processEvents()
     drawer = dashboard.manage_drawer
@@ -1639,7 +1644,6 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
         if button.text() == "Set recurrence…"
     )
     assert recurrence_button.isEnabled() is True
-
     dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
     assert "Deadline" in _labels(dashboard.manage_inspector)
@@ -1648,7 +1652,6 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     assert "SCHEDULE" not in drawer_labels
     assert "AVAILABILITY" not in drawer_labels
     assert "RECURRENCE" not in drawer_labels
-
     dashboard.select_manage(NodeRef(NodeKind.TASK, plain))
     qapp.processEvents()
     labels = _labels(dashboard.manage_inspector)
@@ -1682,7 +1685,6 @@ def test_overview_deadlines_tile_replaces_scheduled_blocks(service, qapp):
     service.shelve_project(shelved)
     recurring = _recurring_task(service, "Recurring deadline")
     service.save_task_deadline(recurring, Deadline(date.today() + timedelta(days=6)))
-
     window = _window(service, qapp, "overview_deadlines.json")
     qapp.processEvents()
     cards = window.overview.findChildren(MetricCard)

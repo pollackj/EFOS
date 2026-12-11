@@ -79,6 +79,9 @@ def app_data_dir() -> Path:
     for base in candidates:
         try:
             base.mkdir(parents=True, exist_ok=True)
+            probe = base / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
             return base
         except OSError as exc: last_error = exc
     raise ConfigurationError(f"No writable EFOS data directory is available ({last_error}).")
