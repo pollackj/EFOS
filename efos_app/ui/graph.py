@@ -19,7 +19,7 @@ from ..logic import condition_truth_label, project_in_dashboard, task_in_dashboa
 from ..models import Condition, Edge, EdgeKind, NodeKind, NodeRef, Project, ProjectState, Task, TaskState
 from ..service import WorkspaceView
 from .icons import draw_icon
-from .theme import c, fs, state_color
+from .theme import c, fs, state_color, task_age_color
 
 NODE_WIDTH = 252.0
 NODE_HEIGHT = 124.0
@@ -88,7 +88,7 @@ class PortItem(QGraphicsItem):
     def boundingRect(self) -> QRectF: return QRectF(-8, -8, 16, 16)
 
     def paint(self, painter: QPainter, option, widget=None) -> None:  # type: ignore[no-untyped-def]
-        color = QColor(c(KIND_COLOR[self.node.ref.kind]))
+        color = QColor(self.node.color if self.role == "out" else c(KIND_COLOR[self.node.ref.kind]))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self._hover:
             painter.setPen(Qt.PenStyle.NoPen)
@@ -149,7 +149,9 @@ class FlowNodeItem(QGraphicsObject):
     def key(self) -> str: return self.ref.key
 
     @property
-    def color(self) -> str: return c(KIND_COLOR[self.ref.kind])
+    def color(self) -> str:
+        if self.ref.kind is NodeKind.TASK and self.task is not None: return task_age_color(self.task)
+        return c(KIND_COLOR[self.ref.kind])
 
     def content_rect(self) -> QRectF: return QRectF(0, 0, NODE_WIDTH, NODE_HEIGHT)
 

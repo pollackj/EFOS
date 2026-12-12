@@ -18,7 +18,7 @@ from ..models import NodeKind, NodeRef, ProjectState, Task, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import AvailabilityDialog, DeadlineDialog, RecurrenceDialog, ScheduleConflictDialog, confirm_dialog
 from .icons import icon
-from .theme import c, fs, rgba
+from .theme import c, fs, rgba, state_color, task_age_color
 from .widgets import Badge, Divider, ElidedLabel, IconButton, SectionLabel
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
@@ -713,8 +713,12 @@ class InspectorPanel(QFrame):
             self.name_edit = None
             self._note_edit = None
             self._note_dirty = False
-            if self.ref.kind is NodeKind.TASK: self._render_task()
-            elif self.ref.kind is NodeKind.PROJECT: self._render_project()
+            if self.ref.kind is NodeKind.TASK:
+                self._render_task()
+                self._render_unlocks()
+            elif self.ref.kind is NodeKind.PROJECT:
+                self._render_project()
+                self._render_unlocks()
             else: self._render_condition()
             self._render_notes()
             self._render_delete_for_ref()
@@ -725,12 +729,14 @@ class InspectorPanel(QFrame):
                 if self._drawer.isVisible(): QTimer.singleShot(0, lambda: self.temporal_drawer_toggled.emit(True))
         finally: self._loading = False
 # ------------------------------------------------------------------ header
-    def _header(self, title: str, kind_text: str, state: str | None, tone: str, kind_key: str = "task") -> QWidget:
+    def _header(self, title: str, kind_text: str, state: str | None, tone: str,
+                kind_key: str = "task", custom_color: str | None = None) -> QWidget:
         frame = QWidget()
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
-        kind_color = c(kind_key)
+        kind_color = custom_color or c(kind_key)
+        self._badge: Badge | None = None
         top = QHBoxLayout()
         top.setSpacing(6)
         glyph = QLabel()
@@ -745,8 +751,8 @@ class InspectorPanel(QFrame):
         top.addWidget(eyebrow)
         top.addStretch(1)
         if state is not None:
-            badge = Badge(state.upper(), tone)
-            top.addWidget(badge)
+            self._badge = Badge(state.upper(), tone)
+            top.addWidget(self._badge)
         if self.closeable:
             close = IconButton("close", "Close inspector", size=14)
             close.setFixedSize(24, 24)
@@ -814,7 +820,13 @@ class InspectorPanel(QFrame):
         if task is None:
             self._empty()
             return
-        self.content.addWidget(self._header(task.name, "TASK", task.current_state.value, task.current_state.value, kind_key="task"))
+        accent = task_age_color(task)
+        self.content.addWidget(self._header(task.name, "TASK", task.current_state.value, task.current_state.value, kind_key="task", custom_color=accent))
+        if task.current_state is TaskState.COMPLETED and self._badge is not None:
+            self._badge.setStyleSheet(
+                f"color: {accent}; background: {rgba(accent, 0.12)}; "
+                f"border: 1px solid {rgba(accent, 0.28)};"
+            )
         status = self.view.evaluation.task_status(task.id)
 
         # 1. Primary lifecycle actions right under the status badge
@@ -885,6 +897,7 @@ class InspectorPanel(QFrame):
                 )
             )
         meta.append(("Created", fmt_date(task.created_at)))
+        if task.current_state is TaskState.COMPLETED and task.completed_at is not None: meta.append(("Completed", fmt_datetime(task.completed_at)))
         for key, value in meta: self.content.addWidget(_kv(key, value))
         self._render_dependencies()
 
@@ -1156,6 +1169,40 @@ class InspectorPanel(QFrame):
             self.toast_requested.emit(str(exc), "error")
             return
         self.mutated.emit("Precondition detached · downstream re-evaluated")
+
+    def _render_unlocks(self) -> None:
+        if self.ref is None or self.view is None or self.ref.kind is NodeKind.CONDITION: return
+        snapshot = self.view.snapshot
+        targets = sorted(
+            snapshot.direct_downstream_targets(self.ref),
+            key=lambda target: (target.kind.value, snapshot.get_name(target).casefold()),
+        )
+        if not targets: return
+        self.content.addWidget(Divider())
+        self.content.addWidget(SectionLabel(f"Unlocks · {len(targets)}"))
+        for target in targets:
+            row = QFrame()
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 2, 0, 2)
+            layout.setSpacing(6)
+            full_name = f"{target.kind.label} · {snapshot.get_name(target)}"
+            text = ElidedLabel(full_name)
+            text.setStyleSheet(f"color: {c('text_soft')}; font-size: {fs(11)}px;")
+            text.setToolTip(f"{full_name}\nCurrent state: {snapshot.get_state(target)}")
+            layout.addWidget(text, 1)
+            target_editable = False
+            if target.kind is NodeKind.TASK:
+                t_obj = snapshot.tasks.get(target.id)
+                target_editable = bool(t_obj and t_obj.current_state.is_active)
+            else:
+                p_obj = snapshot.projects.get(target.id)
+                target_editable = bool(p_obj and p_obj.current_state is not ProjectState.RESOLVED)
+            if target_editable:
+                remove = IconButton("close", "Detach downstream prerequisite", size=12)
+                remove.setFixedSize(24, 24)
+                remove.clicked.connect(lambda _=False, tgt=target, src=self.ref: self._remove_prerequisite(tgt, src))
+                layout.addWidget(remove)
+            self.content.addWidget(row)
 
     def _remove_prerequisite(self, target: NodeRef, source: NodeRef) -> None:
         try: self.service.remove_prerequisite(target.kind, target.id, source)

@@ -209,6 +209,7 @@ class Task:
     current_state: TaskState = TaskState.READY
     previous_state: TaskState | None = None
     created_at: datetime | None = None
+    completed_at: datetime | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
     recurrence: RecurrenceSeries | None = None
@@ -355,6 +356,16 @@ class WorkspaceSnapshot:
                         seen.add(target)
                         frontier.append(target)
         return seen
+
+    def direct_downstream_targets(self, ref: NodeRef) -> list[NodeRef]:
+        """Direct (1-layer) entities that list ``ref`` as a prerequisite."""
+        if ref.kind is NodeKind.CONDITION: return []
+        targets: list[NodeRef] = []
+        for task_id, sources in self.task_prerequisites.items():
+            if ref in sources: targets.append(NodeRef(NodeKind.TASK, task_id))
+        for project_id, sources in self.project_prerequisites.items():
+            if ref in sources: targets.append(NodeRef(NodeKind.PROJECT, project_id))
+        return targets
 
     def downstream_count(self, ref: NodeRef) -> int: return len(self.downstream_targets(ref))
 

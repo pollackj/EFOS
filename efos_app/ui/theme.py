@@ -19,6 +19,7 @@ migrate onto one of those three stops through
 main window; the PostgreSQL schema is never touched.
 """
 from __future__ import annotations
+from datetime import datetime, timedelta
 import ctypes
 import math
 import re
@@ -411,6 +412,27 @@ def c(key: str) -> str:
     return palette.get(key, PALETTES[0].get(key, "#FFFFFF"))
 
 def state_color(value: str) -> str: return c(STATE_COLORS.get(str(value), "muted"))
+
+def task_age_color(task, now: datetime | None = None) -> str:  # type: ignore[no-untyped-def]
+    """Return the age-based accent color for a non-recurring Task.
+
+    Active tasks age against ``now``; completed tasks freeze at ``completed_at``.
+    Recurring and deferred tasks always keep the default blue task color.
+    """
+    if task is None or getattr(task, "is_recurring", False): return c("task")
+    state = getattr(getattr(task, "current_state", None), "value", str(getattr(task, "current_state", "")))
+    if state == "deferred": return c("task")
+    created = getattr(task, "created_at", None)
+    if created is None: return c("task")
+    if state == "completed": reference = getattr(task, "completed_at", None) or now or datetime.now(created.tzinfo)
+    else: reference = now or datetime.now(created.tzinfo)
+    if created.tzinfo is not None and reference.tzinfo is None: reference = reference.replace(tzinfo=created.tzinfo)
+    elif created.tzinfo is None and reference.tzinfo is not None: reference = reference.astimezone().replace(tzinfo=None)
+    age = reference - created
+    if age >= timedelta(weeks=3): return "#9E6B43"  # Rotting brown (3+ weeks)
+    if age >= timedelta(weeks=2): return c("red")   # Stale red (2+ weeks)
+    if age >= timedelta(weeks=1): return "#F3F6FA"  # Faded white (1+ week)
+    return c("task")
 
 def rgba(key_or_color: str, alpha: float) -> str:
     """Return a Qt rgba() value from a palette key or a hex color."""

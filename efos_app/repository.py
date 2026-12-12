@@ -122,17 +122,16 @@ def _deadline_from_row(row: Any) -> Deadline | None:
     at_time = row.get("deadline_time") if hasattr(row, "get") else None
     return Deadline(on_date, at_time)
 
-
 def _deadline_storage(deadline: Deadline | None) -> tuple[date | None, time | None]:
     if deadline is None: return None, None
     return deadline.on_date, deadline.at_time
 
-
 def _task_from_row(row: dict[str, Any], rule: RecurrenceSeries | None = None,
-                   availability: Iterable[AvailabilityWindow] | None = None) -> Task:
+                   availability: Iterable[AvailabilityWindow] | None = None,
+                   completed_at: datetime | None = None) -> Task:
     return Task(id=str(row["id"]), name=row["name"], is_recurring=rule is not None, current_state=TaskState(row["current_state"]),
                 previous_state=TaskState(row["previous_state"]) if row["previous_state"] else None, created_at=row["created_at"],
-                scheduled_start=row["scheduled_start"], scheduled_end=row["scheduled_end"], recurrence=rule,
+                completed_at=completed_at, scheduled_start=row["scheduled_start"], scheduled_end=row["scheduled_end"], recurrence=rule,
                 recurrence_finalize_at=row["recurrence_finalize_at"], availability=list(availability or []), deadline=_deadline_from_row(row))
 
 def _project_from_row(row: dict[str, Any]) -> Project:
@@ -463,10 +462,27 @@ class Repository:
             availability.setdefault(str(row["task_id"]), []).append(
                 AvailabilityWindow(int(row["weekday"]), int(row["start_minute"]), int(row["end_minute"]))
             )
+        completed_times: dict[str, datetime] = {}
+        for row in self.db.fetch_all(
+            """
+            SELECT entity_id, max(occurred_at) AS completed_at
+              FROM public.events
+             WHERE entity_type = 'task'
+               AND event_type = 'task.state_changed'
+               AND details->>'current' = 'completed'
+             GROUP BY entity_id
+            """
+        ):
+            if row["entity_id"] and row["completed_at"]:
+                completed_times[str(row["entity_id"])] = row["completed_at"]
+
         for row in self.db.fetch_all("SELECT * FROM public.tasks ORDER BY created_at NULLS LAST, name"):
+            tid = str(row["id"])
             series = series_by_id.get(str(row["recurrence_series_id"])) if row["recurrence_series_id"] else None
-            task = _task_from_row(row, series, availability.get(str(row["id"]), []))
+            done_at = completed_times.get(tid) if row["current_state"] == TaskState.COMPLETED.value else None
+            task = _task_from_row(row, series, availability.get(tid, []), completed_at=done_at)
             snapshot.tasks[task.id] = task
+
         for row in self.db.fetch_all("SELECT * FROM public.projects ORDER BY created_at NULLS LAST, name"):
             project = _project_from_row(row)
             snapshot.projects[project.id] = project
@@ -508,7 +524,21 @@ class Repository:
             AvailabilityWindow(int(item["weekday"]), int(item["start_minute"]), int(item["end_minute"]))
             for item in availability_rows
         ]
-        return _task_from_row(row, series, availability)
+        completed_at: datetime | None = None
+        if row["current_state"] == TaskState.COMPLETED.value:
+            ev = self.db.fetch_one(
+                """
+                SELECT max(occurred_at) AS completed_at
+                  FROM public.events
+                 WHERE entity_type = 'task'
+                   AND entity_id = %s::uuid
+                   AND event_type = 'task.state_changed'
+                   AND details->>'current' = 'completed'
+                """,
+                (task_id,),
+            )
+            if ev: completed_at = ev["completed_at"]
+        return _task_from_row(row, series, availability, completed_at=completed_at)
 
     def get_project(self, project_id: str) -> Project:
         project_id = as_uuid(project_id, "project id")

@@ -13,14 +13,14 @@ from ..service import EFOSService, WorkspaceView
 from .dialogs import confirm_dialog
 from .icons import icon
 from .inspector import InspectorPanel, TemporalDrawer
-from .theme import c, fs, rgba
+from .theme import c, fs, rgba, task_age_color
 from .widgets import EmptyState, InspectorSplitter, NewEntityButton, PANE_GUTTER, SegmentedControl, page_margins, toolbar_row
 
-TASK_HEADERS = ["TASK", "STATUS", "CONDITIONS", "RECURRING", "CREATED"]
+TASK_HEADERS = ["TASK", "STATUS", "CONDITIONS", "RECURRING", "CREATED", "COMPLETED"]
 PROJECT_HEADERS = ["PROJECT", "STATE", "CONDITIONS", "CREATED"]
 CONDITION_HEADERS = ["CONDITION", "VALUE", "CREATED"]
 ALL_HEADERS = ["OBJECT", "TYPE", "STATE", "CONDITIONS", "CREATED"]
-TASK_KEYS = ["name", "state", "conditions", "recurring", "created"]
+TASK_KEYS = ["name", "state", "conditions", "recurring", "created", "completed"]
 PROJECT_KEYS = ["name", "state", "conditions", "created"]
 CONDITION_KEYS = ["name", "value", "created"]
 ALL_KEYS = ["name", "kind", "state", "conditions", "created"]
@@ -397,6 +397,8 @@ class RegistryPage(QWidget):
                     "conditions": snapshot.dependency_count(NodeRef(NodeKind.TASK, task.id)),
                     "recurring": bool(task.is_recurring),
                     "created": task.created_at,
+                    "completed": task.completed_at if task.current_state is TaskState.COMPLETED else None,
+                    "age_color": task_age_color(task),
                     "value": None,
                     "tooltip": (
                         f"{task.name}\nStatus: {task.current_state.label}\n"
@@ -425,6 +427,8 @@ class RegistryPage(QWidget):
                     "conditions": snapshot.dependency_count(NodeRef(NodeKind.PROJECT, project.id)),
                     "recurring": False,
                     "created": project.created_at,
+                    "completed": None,
+                    "age_color": None,
                     "value": None,
                     "tooltip": (
                         f"{project.name}\nRequirements undefined: "
@@ -447,6 +451,8 @@ class RegistryPage(QWidget):
                     "conditions": len(snapshot.attached_preconditions(condition.id)),
                     "recurring": False,
                     "created": condition.created_at,
+                    "completed": None,
+                    "age_color": None,
                     "value": value,
                     "tooltip": f"{condition.display_name}\nValue: {condition_truth_label(value)}",
                     "meta": condition_truth_label(value),
@@ -480,7 +486,8 @@ class RegistryPage(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, row["ref"].key)
                 item.setToolTip(row["tooltip"])
                 if column == 0:
-                    item.setIcon(icon(row["kind"], c(row["kind"]), 15))
+                    icon_color = row.get("age_color") or c(row["kind"])
+                    item.setIcon(icon(row["kind"], icon_color, 15))
                     font = item.font()
                     font.setWeight(QFont.Weight.DemiBold)
                     item.setFont(font)
@@ -516,15 +523,16 @@ class RegistryPage(QWidget):
                     if row["kind"] == "condition"
                     else str(row["state"]).title()
                 )
-                color_value = colors.get(str(row["state"]), c("text_soft"))
+                if row["kind"] == "task" and row["state"] == "completed" and row.get("age_color"): color_value = row["age_color"]
+                else: color_value = colors.get(str(row["state"]), c("text_soft"))
                 cells.append((label, color_value, "left"))
-
             elif key == "conditions": cells.append((str(row["conditions"]), c("text_soft"), "left"))
             elif key == "recurring": cells.append(("Yes" if row["recurring"] else "No", c("text_soft"), "left"))
             elif key == "value":
                 label = condition_truth_label(row["value"])
                 cells.append((label, colors.get(str(row["state"]), c("muted")), "left"))
             elif key == "created": cells.append((fmt_date(row["created"]), c("faint"), "right"))
+            elif key == "completed": cells.append((fmt_date(row.get("completed")), c("faint"), "right"))
             else: cells.append((str(row.get(key, "")), c("text_soft"), "left"))
         return cells
 
@@ -552,7 +560,7 @@ class RegistryPage(QWidget):
                 return (rank, str(row.get("name", "")).casefold())
             if key == "value": return (VALUE_ORDER.get(row.get("value"), 1), str(row.get("name", "")).casefold())
             if key in ("conditions", "recurring"): return (row.get(key, 0), str(row.get("name", "")).casefold())
-            if key == "created": return row.get("created")
+            if key in ("created", "completed"): return row.get(key)
             return str(row.get(key, "")).casefold()
 
         present = [row for row in rows if value(row) is not None]
