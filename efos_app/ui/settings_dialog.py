@@ -10,11 +10,11 @@ Everything here is *local preference* state. It is persisted by the main window
 through ``efos_app.config.save_ui_state`` and never touches PostgreSQL.
 """
 from __future__ import annotations
+import ctypes, sys
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-                             QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from .theme import (APPEARANCE_OPTIONS, fs, normalise_appearance_value)
+from .theme import APPEARANCE_OPTIONS, c, enable_native_title_bar, fs, normalise_appearance_value
 from .widgets import Divider, GreenCheckBox, SectionLabel
 
 LANDING_VIEWS = ("Overview", "Dashboard", "Flow", "Projects", "Tasks", "Calendar", "Assistant")
@@ -51,13 +51,9 @@ class _OptionColumn(QWidget):
         layout.addWidget(label)
 
     def mouseReleaseEvent(self, event):  # type: ignore[no-untyped-def]
-        if (
-            event.button() == Qt.MouseButton.LeftButton
-            and self.rect().contains(event.position().toPoint())
-        ):
+        if (event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint())):
             self._box.setChecked(not self._box.isChecked())
         super().mouseReleaseEvent(event)
-
 
 class SettingsDialog(QDialog):
     """Modal settings surface opened from the sidebar gear."""
@@ -84,10 +80,8 @@ class SettingsDialog(QDialog):
         self._width_committed = False
         self._font_code = FONT_SCALE_TO_CODE.get(str(font_scale).lower(), 0)
         self._emitted_font_code = self._font_code
-
         self._landing_view = str(landing_view)
         self._flow_auto_layout = bool(flow_auto_layout)
-
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(14)
@@ -95,7 +89,7 @@ class SettingsDialog(QDialog):
         heading.setProperty("role", "h2")
         root.addWidget(heading)
         subtitle = QLabel(
-            "Appearance and startup behaviour are stored locally. The PostgreSQL "
+            "Appearance and startup behavior are stored locally. The PostgreSQL "
             "schema and dependency model are untouched."
         )
         subtitle.setProperty("role", "muted")
@@ -103,8 +97,7 @@ class SettingsDialog(QDialog):
         subtitle.setMinimumWidth(0)
         root.addWidget(subtitle)
         root.addWidget(self._appearance_card())
-        root.addWidget(self._behaviour_card())
-
+        root.addWidget(self._behavior_card())
         footer = QHBoxLayout()
         footer.setSpacing(10)
         self.storage_note = QLabel("Saved to ui_state.json · no database changes")
@@ -118,12 +111,25 @@ class SettingsDialog(QDialog):
         self.save_button.clicked.connect(self.accept)
         footer.addWidget(self.save_button)
         root.addLayout(footer)
-
         self._theme_timer = QTimer(self)
         self._theme_timer.setSingleShot(True)
         self._theme_timer.setInterval(260)
         self._theme_timer.timeout.connect(self._flush_theme)
         self._sync_controls()
+
+    def _apply_window_border(self) -> None:
+        enable_native_title_bar(self)
+        if sys.platform != "win32": return
+        try:
+            hex_color = c("border_hi").lstrip("#")
+            r, g, b = int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
+            colorref = ctypes.c_uint(r | (g << 8) | (b << 16))  # Win32 COLORREF: 0x00BBGGRR
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(int(self.winId()), 34, ctypes.byref(colorref), ctypes.sizeof(colorref))
+        except Exception: pass
+
+    def showEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        super().showEvent(event)
+        self._apply_window_border()
 
     # --------------------------------------------------------------- layout
     def _card(self) -> tuple[QFrame, QVBoxLayout]:
@@ -212,8 +218,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(width_hint)
         layout.addWidget(Divider())
         layout.addWidget(SectionLabel("Text size"))
-        self.font_choices, self.font_boxes = self._choice_group(
-            FONT_SIZE_OPTIONS, self._font_code, self._on_font_selected)
+        self.font_choices, self.font_boxes = self._choice_group(FONT_SIZE_OPTIONS, self._font_code, self._on_font_selected)
         layout.addWidget(self.font_choices)
         font_hint = QLabel(
             "Increases interface text across panels, badges, and tables without "
@@ -225,10 +230,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(font_hint)
         return card
 
-    def _behaviour_card(self) -> QFrame:
+    def _behavior_card(self) -> QFrame:
         card, layout = self._card()
         layout.addWidget(SectionLabel("Startup & layout"))
-
         self.landing_combo = QComboBox()
         self.landing_combo.addItems(LANDING_VIEWS)
         self.landing_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -236,7 +240,8 @@ class SettingsDialog(QDialog):
         else: self.landing_combo.setCurrentText(self._landing_view)
         self.landing_combo.currentTextChanged.connect(self._on_landing_view)
         layout.addWidget(self._row("Default landing view", self.landing_combo))
-
+        flow_row = QHBoxLayout()
+        flow_row.setContentsMargins(0, 0, 0, 0)
         self.flow_check = GreenCheckBox("Auto-layout the Flow canvas on startup")
         self.flow_check.setToolTip(
             "When enabled, the first Flow visit after launch renders the clean "
@@ -244,7 +249,9 @@ class SettingsDialog(QDialog):
         )
         self.flow_check.setChecked(bool(self._flow_auto_layout))
         self.flow_check.toggled.connect(self._on_flow_auto_layout)
-        layout.addWidget(self.flow_check)
+        flow_row.addWidget(self.flow_check)
+        flow_row.addStretch(1)
+        layout.addLayout(flow_row)
         return card
 
     # ---------------------------------------------------------------- state
@@ -334,6 +341,7 @@ class SettingsDialog(QDialog):
         if value == self._emitted_theme: return
         self._emitted_theme = value
         self.theme_value_changed.emit(value)
+        self._apply_window_border()
 
     def _commit_width(self) -> None:
         """Apply the chosen preset width once, when the dialog is saved."""

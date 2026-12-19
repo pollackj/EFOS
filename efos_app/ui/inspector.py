@@ -89,8 +89,7 @@ class TemporalDrawer(_ClickRaiseFrame):
         eyebrow.setStyleSheet(f"color: {c('accent')}; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.8px;")
         top.addWidget(eyebrow)
         top.addStretch(1)
-        close_btn = IconButton("close", "Close temporal drawer", size=13)
-        close_btn.setFixedSize(24, 24)
+        close_btn = IconButton("close", "Close temporal drawer")
         close_btn.clicked.connect(self._close_drawer)
         top.addWidget(close_btn)
         outer.addLayout(top)
@@ -209,8 +208,14 @@ class TemporalDrawer(_ClickRaiseFrame):
             and task.recurrence.current_task_id == task.id
         )
         if not is_recurring or is_current_execution:
+            can_configure_rec = is_recurring or task.has_schedule
             edit_rec = QPushButton("Edit…" if is_recurring else "Set recurrence…")
-            edit_rec.setToolTip("Configure how this Task repeats")
+            edit_rec.setEnabled(can_configure_rec)
+            edit_rec.setToolTip(
+                "Configure how this Task repeats"
+                if can_configure_rec
+                else "Save a Schedule first before setting recurrence."
+            )
             edit_rec.clicked.connect(lambda _=False, tid=task.id: self._edit_recurrence(tid))
             rec_row.addWidget(edit_rec)
         if is_current_execution:
@@ -400,17 +405,15 @@ class TemporalDrawer(_ClickRaiseFrame):
         self.mutated.emit("Schedule cleared")
 
     def _edit_recurrence(self, task_id: str) -> None:
-        rule = self.service.get_rule(task_id)
-        start, end = self._read_schedule()
-        if start is None or end is None:
-            task = self.view.snapshot.tasks.get(task_id) if self.view else None
-            if task and task.scheduled_start and task.scheduled_end: start, end = task.scheduled_start, task.scheduled_end
-            else:
-                start = datetime.now().replace(minute=0, second=0, microsecond=0)
-                end = start + timedelta(hours=1)
+        task = self.view.snapshot.tasks.get(task_id) if self.view else None
+        if task is None or task.scheduled_start is None or task.scheduled_end is None:
+            self.toast_requested.emit("Save a Schedule first before setting recurrence.", "error")
+            return
+        start, end = task.scheduled_start, task.scheduled_end
         if end <= start:
             self.toast_requested.emit("Schedule End must be after Start before setting recurrence.", "error")
             return
+        rule = self.service.get_rule(task_id)
         dialog = RecurrenceDialog(rule, self, window_start=start, window_end=end)
         if not dialog.exec(): return
         values = dialog.values()
@@ -419,9 +422,8 @@ class TemporalDrawer(_ClickRaiseFrame):
                 self.service.delete_rule(task_id)
                 self.mutated.emit("Recurrence removed")
                 return
-            self.service.save_task_schedule(task_id, start, end)
             self.service.save_rule(task_id, frequency=values["frequency"], interval=values["interval"], by_day=values["by_day"],
-                                   by_month_day=values["by_month_day"], occurrence_count=values["occurrence_count"],
+                                   by_month=values["by_month"], by_month_day=values["by_month_day"], occurrence_count=values["occurrence_count"],
                                    until_date=values["until_date"], reset_hour=start.hour, reset_minute=start.minute,
                                    end_hour=end.hour, end_minute=end.minute)
         except EFOSError as exc:
@@ -470,8 +472,7 @@ class FlowGuideDrawer(_ClickRaiseFrame):
         eyebrow.setStyleSheet(f"color: {c('accent')}; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.8px;")
         top.addWidget(eyebrow)
         top.addStretch(1)
-        close_btn = IconButton("close", "Close guide", size=13)
-        close_btn.setFixedSize(24, 24)
+        close_btn = IconButton("close", "Close guide")
         close_btn.clicked.connect(self._close)
         top.addWidget(close_btn)
         outer.addLayout(top)
@@ -1302,8 +1303,8 @@ def _kv_widget(key: str, widget: QWidget) -> QWidget:
     layout.setContentsMargins(0, 1, 0, 1)
     layout.setSpacing(10)
     label = QLabel(key)
-    label.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px;")
-    label.setMinimumWidth(52)
+    label.setStyleSheet(f"color: {c('muted')}; font-size: {fs(12)}px;")
+    label.setMinimumWidth(58)
     layout.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
     layout.addWidget(widget, 1)
     return holder

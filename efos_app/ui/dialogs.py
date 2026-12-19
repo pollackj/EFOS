@@ -1,11 +1,12 @@
 """Modal dialogs: creation, recurrence, collisions, setup, and schema errors."""
 from __future__ import annotations
-import secrets
+import ctypes, secrets, sys
 from datetime import date, datetime, time
-from PyQt6.QtCore import QDate, QTime, Qt
+from PyQt6.QtCore import QDate, QEvent, QObject, Qt, QTime
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                             QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                             QPushButton, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
 from ..config import DbProfile, save_runtime_password, save_runtime_profile
 from ..db import provision_database, test_connection
@@ -25,7 +26,7 @@ class BaseDialog(QDialog):
         self.setMinimumWidth(width)
         self.setStyleSheet(f"QDialog {{ background: {c('surface')}; border: 1px solid {c('border_hi')}; }}")
         self.root = QVBoxLayout(self)
-        self.root.setContentsMargins(24, 22, 24, 20)
+        self.root.setContentsMargins(20, 16, 16, 20)
         self.root.setSpacing(14)
         header = QHBoxLayout()
         header.setSpacing(12)
@@ -85,7 +86,6 @@ class CreateEntityDialog(BaseDialog):
         self.name_edit.setMinimumHeight(38)
         self.root.addWidget(self.name_edit)
         self.value_combo: QComboBox | None = None
-
         if kind is NodeKind.CONDITION:
             value_label = QLabel("INITIAL VALUE")
             value_label.setProperty("role", "sectionTitle")
@@ -104,7 +104,6 @@ class CreateEntityDialog(BaseDialog):
             hint.setProperty("role", "faint")
             hint.setWordWrap(True)
             self.root.addWidget(hint)
-        
         self.error_label = QLabel("")
         self.error_label.setProperty("role", "danger")
         self.error_label.setWordWrap(True)
@@ -209,7 +208,7 @@ class RecurrenceDialog(BaseDialog):
         super().__init__(
             parent, "Recurrence",
             "Define the repeat pattern for this task. Each occurrence uses the "
-            "Start and End time window configured in the task's Schedule section.", 540,
+            "Start and End time window configured in the task's Schedule section.", 496,
         )
         self.rule = rule
         self._window_start = window_start
@@ -225,6 +224,11 @@ class RecurrenceDialog(BaseDialog):
         self.frequency.setCurrentIndex(max(0, self.frequency.findData(frequency)))
         self.frequency.currentIndexChanged.connect(self._sync_visibility)
         self.root.addWidget(self._labeled("REPEAT", self.frequency))
+        anchor_month = (
+            rule.starts_on.month
+            if rule and rule.starts_on
+            else (self._window_start.month if self._window_start is not None else datetime.now().month)
+        )
         repeat_row = QHBoxLayout()
         repeat_row.setSpacing(8)
         every = QLabel("Every")
@@ -233,11 +237,36 @@ class RecurrenceDialog(BaseDialog):
         self.interval = QSpinBox()
         self.interval.setRange(1, 99)
         self.interval.setValue(max(1, interval))
-        self.interval.setFixedWidth(66)
+        self.interval.setFixedSize(56, 36)
+        if self.interval.lineEdit() is not None: self.interval.lineEdit().setTextMargins(10, 0, 0, 0)
         repeat_row.addWidget(self.interval)
         self.unit_label = QLabel("week(s)")
         self.unit_label.setStyleSheet(f"color: {c('muted')}; font-size: {fs(12)}px;")
         repeat_row.addWidget(self.unit_label)
+        self.month_box = QWidget()
+        month_layout = QHBoxLayout(self.month_box)
+        month_layout.setContentsMargins(0, 0, 0, 0)
+        month_layout.setSpacing(8)
+        self.on_day_prefix = QLabel("on DAY")
+        self.on_day_prefix.setStyleSheet(f"color: {c('muted')}; font-size: {fs(12)}px;")
+        month_layout.addWidget(self.on_day_prefix)
+        self.month_combo = QComboBox()
+        self.month_combo.setMaxVisibleItems(12)
+        self.month_combo.setFixedHeight(36)
+        for m in range(1, 13): self.month_combo.addItem(datetime(2000, m, 1).strftime("%B"), m)
+        self.month_combo.setCurrentIndex(max(0, self.month_combo.findData(anchor_month)))
+        month_layout.addWidget(self.month_combo)
+        self.month_day = QSpinBox()
+        self.month_day.setRange(-31, 31)
+        self.month_day.setValue(int(by_month_day or 1))
+        self.month_day.setToolTip("Negative values count from the end of the month.")
+        self.month_day.setFixedSize(56, 36)
+        if self.month_day.lineEdit() is not None: self.month_day.lineEdit().setTextMargins(10, 0, 0, 0)
+        month_layout.addWidget(self.month_day)
+        self.of_month_suffix = QLabel("OF THE MONTH")
+        self.of_month_suffix.setStyleSheet(f"color: {c('muted')}; font-size: {fs(12)}px;")
+        month_layout.addWidget(self.of_month_suffix)
+        repeat_row.addWidget(self.month_box)
         repeat_row.addStretch(1)
         self.root.addLayout(repeat_row)
         self.weekday_box = QWidget()
@@ -248,37 +277,17 @@ class RecurrenceDialog(BaseDialog):
         day_label.setProperty("role", "sectionTitle")
         weekday_layout.addWidget(day_label)
         day_row = QHBoxLayout()
-        day_row.setSpacing(4)
+        day_row.setSpacing(12)
         self.day_checks: dict[str, QCheckBox] = {}
-        codes = (("MO", "M"), ("TU", "T"), ("WE", "W"), ("TH", "T"), ("FR", "F"), ("SA", "S"), ("SU", "S"))
-        for code, letter in codes:
-            check = GreenCheckBox(letter)
-            check.setToolTip(code)
-            check.setChecked(code in by_day)
+        for code, label in (("MO", "M"), ("TU", "T"), ("WE", "W"), ("TH", "T"), ("FR", "F"), ("SA", "S"), ("SU", "S")):
+            check = GreenCheckBox(label)
+            check.setToolTip({"MO": "Monday", "TU": "Tuesday", "WE": "Wednesday", "TH": "Thursday", "FR": "Friday", "SA": "Saturday", "SU": "Sunday"}[code])
             self.day_checks[code] = check
             day_row.addWidget(check)
         day_row.addStretch(1)
         weekday_layout.addLayout(day_row)
         self.root.addWidget(self.weekday_box)
-        self.month_box = QWidget()
-        month_layout = QHBoxLayout(self.month_box)
-        month_layout.setContentsMargins(0, 0, 0, 0)
-        month_layout.setSpacing(8)
-        month_label = QLabel("DAY OF MONTH")
-        month_label.setProperty("role", "sectionTitle")
-        month_layout.addWidget(month_label)
-        self.month_day = QSpinBox()
-        self.month_day.setRange(-31, 31)
-        self.month_day.setValue(int(by_month_day or 1))
-        self.month_day.setToolTip("Negative values count from the end of the month.")
-        self.month_day.setFixedWidth(76)
-        month_layout.addWidget(self.month_day)
-        month_layout.addStretch(1)
-        self.root.addWidget(self.month_box)
         self.root.addWidget(Divider())
-        ends_label = QLabel("ENDS")
-        ends_label.setProperty("role", "sectionTitle")
-        self.root.addWidget(ends_label)
         self.ends_combo = QComboBox()
         self.ends_combo.addItem("Never", "never")
         self.ends_combo.addItem("After a number of occurrences", "count")
@@ -286,34 +295,42 @@ class RecurrenceDialog(BaseDialog):
         if count is not None: self.ends_combo.setCurrentIndex(1)
         elif until is not None: self.ends_combo.setCurrentIndex(2)
         self.ends_combo.currentIndexChanged.connect(self._sync_visibility)
-        self.root.addWidget(self.ends_combo)
-        ends_row = QHBoxLayout()
+        self.root.addWidget(self._labeled("ENDS", self.ends_combo))
+        self.ends_box = QWidget()
+        ends_row = QHBoxLayout(self.ends_box)
+        ends_row.setContentsMargins(0, 0, 0, 0)
         ends_row.setSpacing(8)
         self.count_spin = QSpinBox()
         self.count_spin.setRange(1, 999)
         self.count_spin.setValue(count or 10)
         self.count_spin.setPrefix("after ")
         self.count_spin.setSuffix(" occurrences")
+        self.count_spin.setMinimumHeight(36)
+        if self.count_spin.lineEdit() is not None: self.count_spin.lineEdit().setTextMargins(10, 0, 10, 0)
         self.count_spin.setVisible(count is not None)
         ends_row.addWidget(self.count_spin)
         self.until_edit = QDateEdit()
         self.until_edit.setCalendarPopup(True)
         self.until_edit.setDisplayFormat("MMM d, yyyy")
+        self.until_edit.setMinimumHeight(36)
         if until: self.until_edit.setDate(QDate(until.year, until.month, until.day))
         else: self.until_edit.setDate(QDate.currentDate().addMonths(3))
         self.until_edit.setVisible(until is not None)
         ends_row.addWidget(self.until_edit)
         ends_row.addStretch(1)
-        self.root.addLayout(ends_row)
+        self.root.addWidget(self.ends_box)
+        footer = QVBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.setSpacing(8)
         self.summary = QLabel("")
         self.summary.setProperty("role", "faint")
         self.summary.setWordWrap(True)
-        self.root.addWidget(self.summary)
+        footer.addWidget(self.summary)
         self.error_label = QLabel("")
         self.error_label.setProperty("role", "danger")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
-        self.root.addWidget(self.error_label)
+        footer.addWidget(self.error_label)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
@@ -328,9 +345,11 @@ class RecurrenceDialog(BaseDialog):
         save.clicked.connect(self._validate)
         save.setDefault(True)
         buttons.addWidget(save)
-        self.root.addLayout(buttons)
+        footer.addLayout(buttons)
+        self.root.addLayout(footer)
         for check in self.day_checks.values(): check.toggled.connect(self._update_summary)
         self.interval.valueChanged.connect(self._update_summary)
+        self.month_combo.currentIndexChanged.connect(self._update_summary)
         self.month_day.valueChanged.connect(self._update_summary)
         self.ends_combo.currentIndexChanged.connect(self._update_summary)
         self.removed = False
@@ -354,6 +373,10 @@ class RecurrenceDialog(BaseDialog):
         frequency = self._frequency()
         self.weekday_box.setVisible(frequency is RecurrenceFrequency.WEEKLY)
         self.month_box.setVisible(frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY))
+        is_yearly = frequency is RecurrenceFrequency.YEARLY
+        self.on_day_prefix.setText("on" if is_yearly else "on DAY")
+        self.month_combo.setVisible(is_yearly)
+        self.of_month_suffix.setVisible(not is_yearly)
         self.unit_label.setText(
             {
                 RecurrenceFrequency.DAILY: "day(s)",
@@ -363,9 +386,12 @@ class RecurrenceDialog(BaseDialog):
             }[frequency]
         )
         mode = self.ends_combo.currentData()
+        self.ends_box.setVisible(mode in ("count", "until"))
         self.count_spin.setVisible(mode == "count")
         self.until_edit.setVisible(mode == "until")
         self._update_summary()
+        self.root.activate()
+        self.adjustSize()
 
     def _update_summary(self) -> None:
         if not hasattr(self, "summary"): return
@@ -382,7 +408,8 @@ class RecurrenceDialog(BaseDialog):
         if frequency is RecurrenceFrequency.WEEKLY and days:
             names = {"MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "Thu", "FR": "Fri", "SA": "Sat", "SU": "Sun"}
             text += " on " + ", ".join(names[day] for day in days)
-        if frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY): text += f" on day {self.month_day.value()}"
+        if frequency is RecurrenceFrequency.MONTHLY: text += f" on day {self.month_day.value()}"
+        elif frequency is RecurrenceFrequency.YEARLY: text += f" on {self.month_combo.currentText()} {self.month_day.value()}"
         mode = self.ends_combo.currentData()
         if mode == "count": text += f", {self.count_spin.value()} occurrences"
         elif mode == "until": text += f", until {self.until_edit.date().toString('MMM d, yyyy')}"
@@ -416,6 +443,7 @@ class RecurrenceDialog(BaseDialog):
             "frequency": frequency,
             "interval": self.interval.value(),
             "by_day": ",".join(days) if frequency is RecurrenceFrequency.WEEKLY else None,
+            "by_month": self.month_combo.currentData() if frequency is RecurrenceFrequency.YEARLY else None,
             "by_month_day": self.month_day.value() if frequency in (RecurrenceFrequency.MONTHLY, RecurrenceFrequency.YEARLY) else None,
             "occurrence_count": self.count_spin.value() if mode == "count" else None,
             "until_date": datetime(self.until_edit.date().year(), self.until_edit.date().month(), self.until_edit.date().day(), 23, 59)
@@ -435,27 +463,34 @@ class AvailabilityDialog(BaseDialog):
     """
 
     def __init__(self, windows: list[AvailabilityWindow] | None = None, parent: QWidget | None = None):
+        scale = fs(100) / 100.0
+        dialog_width = round(580 * scale)
         super().__init__(
             parent, "Availability",
             "Choose when this Task can actually be performed in the real world. "
             "Availability does not change its Status, schedule, or recurrence, and "
-            "it never blocks completion. Times use the local system clock.", 620,
+            "it never blocks completion. Times use the local system clock.", dialog_width,
         )
+        self.setFixedWidth(dialog_width)
         self._values: list[AvailabilityWindow] = []
         initial = list(windows or [])
+        always_row = QHBoxLayout()
+        always_row.setContentsMargins(0, 0, 0, 0)
         self.always = GreenCheckBox("24 / 7 — always available")
         self.always.setChecked(not initial)
         self.always.toggled.connect(self._sync_visibility)
-        self.root.addWidget(self.always)
+        always_row.addWidget(self.always)
+        always_row.addStretch(1)
+        self.root.addLayout(always_row)
         self.custom = QWidget()
         custom_layout = QVBoxLayout(self.custom)
         custom_layout.setContentsMargins(0, 0, 0, 0)
-        custom_layout.setSpacing(8)
+        custom_layout.setSpacing(10)
         heading = QLabel("CUSTOM AVAILABILITY")
         heading.setProperty("role", "sectionTitle")
         custom_layout.addWidget(heading)
         hint = QLabel(
-            "Select the weekdays for each window. Add as many windows as needed; a "
+            "Select the weekdays for each window. Add as many windows as needed.\nA "
             "window that ends before it starts is treated as crossing midnight."
         )
         hint.setProperty("role", "faint")
@@ -464,15 +499,9 @@ class AvailabilityDialog(BaseDialog):
         self.rows_host = QWidget()
         self.rows_layout = QVBoxLayout(self.rows_host)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.rows_layout.setSpacing(6)
+        self.rows_layout.setSpacing(8)
         custom_layout.addWidget(self.rows_host)
         self._rows: list[dict] = []
-        add_row = QHBoxLayout()
-        add_row.addStretch(1)
-        add_button = QPushButton("Add time window")
-        add_button.clicked.connect(lambda: self._add_row())
-        add_row.addWidget(add_button)
-        custom_layout.addLayout(add_row)
         self.summary = QLabel("")
         self.summary.setProperty("role", "faint")
         self.summary.setWordWrap(True)
@@ -484,6 +513,9 @@ class AvailabilityDialog(BaseDialog):
         self.error_label.hide()
         self.root.addWidget(self.error_label)
         buttons = QHBoxLayout()
+        self.add_button = QPushButton("Add time window")
+        self.add_button.clicked.connect(lambda: self._add_row())
+        buttons.addWidget(self.add_button)
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
@@ -506,8 +538,9 @@ class AvailabilityDialog(BaseDialog):
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(12)
         checks: dict[int, QCheckBox] = {}
+
         for weekday, letter in enumerate(("M", "T", "W", "T", "F", "S", "S")):
             check = GreenCheckBox(letter)
             check.setToolTip(("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[weekday])
@@ -515,11 +548,13 @@ class AvailabilityDialog(BaseDialog):
             check.toggled.connect(self._update_summary)
             checks[weekday] = check
             layout.addWidget(check)
-        layout.addSpacing(6)
+        layout.addStretch(1)
         start_edit = QTimeEdit()
         start_edit.setDisplayFormat("HH:mm")
         start_edit.setTime(QTime((start // 60) % 24, start % 60))
-        start_edit.setMinimumWidth(76)
+        start_edit.setMinimumWidth(84)
+        start_edit.setMinimumHeight(36)
+        if start_edit.lineEdit() is not None: start_edit.lineEdit().setTextMargins(11, 0, 0, 0)
         start_edit.timeChanged.connect(self._update_summary)
         layout.addWidget(start_edit)
         dash = QLabel("–")
@@ -528,17 +563,20 @@ class AvailabilityDialog(BaseDialog):
         end_edit = QTimeEdit()
         end_edit.setDisplayFormat("HH:mm")
         end_edit.setTime(QTime((end // 60) % 24, end % 60))
-        end_edit.setMinimumWidth(76)
+        end_edit.setMinimumWidth(84)
+        end_edit.setMinimumHeight(36)
+        if end_edit.lineEdit() is not None: end_edit.lineEdit().setTextMargins(11, 0, 0, 0)
         end_edit.timeChanged.connect(self._update_summary)
         layout.addWidget(end_edit)
         remove = IconButton("close", "Remove this window", size=12)
         remove.setFixedSize(24, 24)
         remove.clicked.connect(lambda _=False, r=row: self._remove_row(r))
         layout.addWidget(remove)
-        layout.addStretch(1)
         entry = {"widget": row, "checks": checks, "start": start_edit, "end": end_edit}
         self._rows.append(entry)
         self.rows_layout.addWidget(row)
+        self.root.activate()
+        self.adjustSize()
 
     def _remove_row(self, row: QWidget) -> None:
         for entry in list(self._rows):
@@ -549,10 +587,16 @@ class AvailabilityDialog(BaseDialog):
                 row.deleteLater()
                 break
         self._update_summary()
+        self.root.activate()
+        self.adjustSize()
 
     def _sync_visibility(self) -> None:
-        self.custom.setVisible(not self.always.isChecked())
+        expanded = not self.always.isChecked()
+        self.custom.setVisible(expanded)
+        self.add_button.setVisible(expanded)
         self._update_summary()
+        self.root.activate()
+        self.adjustSize()
 
     def _window_values(self) -> list[AvailabilityWindow]:
         windows: list[AvailabilityWindow] = []
@@ -607,38 +651,38 @@ class DeadlineDialog(BaseDialog):
     """
 
     def __init__(self, deadline: Deadline | None = None, parent: QWidget | None = None, *, entity_noun: str = "Task"):
+        scale = fs(100) / 100.0
+        dialog_width = round(478 * scale)
         super().__init__(
             parent, "Deadline",
             f"Declare the target date for this {entity_noun.lower()}. Deadlines are "
             "informational: missing one never blocks, defers, shelves, or resolves "
-            "anything. A date is required; a time is optional.", 520,
+            "anything. A date is required; a time is optional.", dialog_width,
         )
+        self.setFixedWidth(dialog_width)
         self._deadline = deadline
         self.removed = False
-        date_label = QLabel("DATE")
-        date_label.setProperty("role", "sectionTitle")
-        self.root.addWidget(date_label)
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("MMM d, yyyy")
         self.date_edit.setMinimumHeight(36)
         if deadline is not None: self.date_edit.setDate(QDate(deadline.on_date.year, deadline.on_date.month, deadline.on_date.day))
         else: self.date_edit.setDate(QDate.currentDate())
-        self.root.addWidget(self.date_edit)
+        self.root.addWidget(self._labeled("DATE", self.date_edit))
         self.time_check = GreenCheckBox("Also specify a time")
         self.time_check.setChecked(bool(deadline is not None and deadline.at_time is not None))
         self.time_check.toggled.connect(self._sync_time)
         self.root.addWidget(self.time_check)
         self.time_edit = QTimeEdit()
         self.time_edit.setDisplayFormat("HH:mm")
-        self.time_edit.setMinimumHeight(34)
-        if deadline is not None and deadline.at_time is not None:
-            self.time_edit.setTime(QTime(deadline.at_time.hour, deadline.at_time.minute))
+        self.time_edit.setMinimumHeight(36)
+        if self.time_edit.lineEdit() is not None: self.time_edit.lineEdit().setTextMargins(11, 0, 0, 0)
+        if deadline is not None and deadline.at_time is not None: self.time_edit.setTime(QTime(deadline.at_time.hour, deadline.at_time.minute))
         else: self.time_edit.setTime(QTime(9, 0))
         self.root.addWidget(self._labeled("TIME (OPTIONAL)", self.time_edit))
         note = QLabel(
             "Deadlines appear as all-day red markers at the top of their Calendar "
-            "date. Without a time the marker shows only the date; with a time the "
+            "date. Without\na time the marker shows only the date; with a time the "
             "marker shows it too."
         )
         note.setProperty("role", "faint")

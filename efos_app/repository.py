@@ -1267,6 +1267,7 @@ class Repository:
         frequency: RecurrenceFrequency,
         interval: int,
         by_day: str | None,
+        by_month: int | None = None,
         by_month_day: int | None,
         occurrence_count: int | None,
         until_date: datetime | None,
@@ -1285,17 +1286,16 @@ class Repository:
         """
         task_id = as_uuid(task_id, "task id")
         if interval < 1: raise ValidationError("Recurrence interval must be at least 1.")
+        if by_month is not None and not 1 <= int(by_month) <= 12: raise ValidationError("Month must be between 1 and 12.")
         if by_month_day is not None and (by_month_day == 0 or not -31 <= by_month_day <= 31):
             raise ValidationError("Month day must be between -31 and 31 and cannot be 0.")
-        if occurrence_count is not None and occurrence_count < 1:
-            raise ValidationError("Occurrence count must be at least 1.")
+        if occurrence_count is not None and occurrence_count < 1: raise ValidationError("Occurrence count must be at least 1.")
         if occurrence_count is not None and until_date is not None:
             raise ValidationError(
                 "A recurrence rule cannot define both an occurrence count and an "
                 "until date."
             )
-        if (end_hour, end_minute) == (reset_hour, reset_minute):
-            raise ValidationError("The recurrence window end time must differ from its start time.")
+        if (end_hour, end_minute) == (reset_hour, reset_minute): raise ValidationError("The recurrence window end time must differ from its start time.")
         until = _naive_local(until_date)
         now = _naive_local(now or datetime.now())
         with self.db.connection() as conn:
@@ -1341,19 +1341,8 @@ class Repository:
                                end_minute = %s
                          WHERE id = %s::uuid
                         """,
-                        (
-                            frequency.value,
-                            int(interval),
-                            by_day or None,
-                            by_month_day,
-                            occurrence_count,
-                            until,
-                            int(reset_hour),
-                            int(reset_minute),
-                            int(end_hour),
-                            int(end_minute),
-                            series.id,
-                        ),
+                        (frequency.value, int(interval), by_day or None, by_month_day, occurrence_count, until,
+                         int(reset_hour), int(reset_minute), int(end_hour), int(end_minute), series.id),
                     )
                     start = task_start
                     if start is not None:
@@ -1365,12 +1354,25 @@ class Repository:
                             "WHERE id = %s::uuid",
                             (start, end, task_id),
                         )
+                        anchor_date = (
+                            date(start.year, int(by_month), 1)
+                            if by_month is not None
+                            else start.date()
+                        )
                         cur.execute(
                             "UPDATE public.recurrence_series SET starts_on = %s "
                             "WHERE id = %s::uuid",
-                            (start.date(), series.id),
+                            (anchor_date, series.id),
                         )
                         _refresh_next_occurrence(cur, series.id, start)
+                    elif by_month is not None:
+                        base_year = series.starts_on.year if series.starts_on else now.year
+                        cur.execute(
+                            "UPDATE public.recurrence_series SET starts_on = %s "
+                            "WHERE id = %s::uuid",
+                            (date(base_year, int(by_month), 1), series.id),
+                        )
+                        _refresh_next_occurrence(cur, series.id, now)
                     _sync_template_from_task(cur, task_id, series.id)
                     _insert_event(
                         cur,
@@ -1389,13 +1391,15 @@ class Repository:
                     return series.id
 
                 scheduled_start = task_start
-                if scheduled_start is None:
-                    scheduled_start = now.replace(hour=int(reset_hour), minute=int(reset_minute), second=0, microsecond=0)
-                else:
-                    scheduled_start = scheduled_start.replace(hour=int(reset_hour), minute=int(reset_minute), second=0, microsecond=0)
+                if scheduled_start is None: scheduled_start = now.replace(hour=int(reset_hour), minute=int(reset_minute), second=0, microsecond=0)
+                else: scheduled_start = scheduled_start.replace(hour=int(reset_hour), minute=int(reset_minute), second=0, microsecond=0)
                 terminal = task_state in (TaskState.COMPLETED.value, TaskState.DEFERRED.value)
                 series_id = str(uuid4())
-                starts_on = scheduled_start.date()
+                starts_on = (
+                    date(scheduled_start.year, int(by_month), 1)
+                    if by_month is not None
+                    else scheduled_start.date()
+                )
                 cur.execute(
                     """
                     INSERT INTO public.recurrence_series
@@ -1408,22 +1412,8 @@ class Repository:
                             %s, %s, %s, %s, %s, %s, %s, %s, NULL, 1, %s, 0, 0, true)
                     RETURNING *
                     """,
-                    (
-                        series_id,
-                        task_name,
-                        frequency.value,
-                        int(interval),
-                        by_day or None,
-                        by_month_day,
-                        occurrence_count,
-                        until,
-                        int(reset_hour),
-                        int(reset_minute),
-                        int(end_hour),
-                        int(end_minute),
-                        starts_on,
-                        None if terminal else task_id,
-                    ),
+                    (series_id, task_name, frequency.value, int(interval), by_day or None, by_month_day, occurrence_count, until,
+                     int(reset_hour), int(reset_minute), int(end_hour), int(end_minute), starts_on, None if terminal else task_id),
                 )
                 series = _series_from_row(cur.fetchone())
                 occurrence = scheduled_start
@@ -1437,19 +1427,9 @@ class Repository:
                            recurrence_finalize_at = %s
                      WHERE id = %s::uuid
                     """,
-                    (
-                        occurrence,
-                        window_end,
-                        series_id,
-                        now + RETENTION_PERIOD if terminal else None,
-                        task_id,
-                    ),
+                    (occurrence, window_end, series_id, now + RETENTION_PERIOD if terminal else None, task_id),
                 )
                 _sync_template_from_task(cur, task_id, series_id)
-                # The originating Task is the first execution whether it is
-                # currently open or already terminal; the candidate successor is
-                # always the occurrence after it. Its Deadline, if any, becomes
-                # the Series Deadline template and advances with each successor.
                 _sync_deadline_template_from_task(cur, task_id, series_id)
                 _refresh_next_occurrence(cur, series_id, occurrence)
                 _insert_event(

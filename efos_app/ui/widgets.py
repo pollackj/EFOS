@@ -4,7 +4,6 @@ from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QT
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontMetricsF, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (QCheckBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                              QMenu, QPushButton, QSizePolicy, QSplitter, QVBoxLayout, QWidget)
-
 from ..models import NodeKind
 from .icons import brand_pixmap, dotted_line_pixmap, icon
 from .theme import c, display_font, fs, rgba
@@ -16,8 +15,8 @@ from .theme import c, display_font, fs, rgba
 # identical 24 px outer page pad, one compact toolbar row of the same height,
 # and a 20 px QSplitter gutter between the main pane and the Inspector/Query
 # pane. Keeping the numbers here makes the four surfaces provably identical.
-PAGE_MARGIN = 24
-PANE_GUTTER = 20
+PAGE_MARGIN = 22
+PANE_GUTTER = 22
 TOOLBAR_HEIGHT = max(40, fs(40))
 
 def page_margins(layout) -> None:  # type: ignore[no-untyped-def]
@@ -81,8 +80,7 @@ class LabeledPillToggle(QWidget):
 
     toggled = pyqtSignal(bool)
 
-    def __init__(self, on_label: str = "LINK", off_label: str = "UNLINK",
-                 *, checked: bool = True, parent: QWidget | None = None):
+    def __init__(self, on_label: str = "LINK", off_label: str = "UNLINK", *, checked: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
         self._on_label = on_label
         self._off_label = off_label
@@ -91,7 +89,6 @@ class LabeledPillToggle(QWidget):
         self._thumb_pos = 0.0 if self._checked else 1.0
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFixedHeight(30)
-
         self._anim = QPropertyAnimation(self, b"thumbPos", self)
         self._anim.setDuration(150)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -136,13 +133,11 @@ class LabeledPillToggle(QWidget):
     def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
         h = float(self.height())
         font = QFont("Segoe UI", fs(10), QFont.Weight.Bold)
         metrics = QFontMetricsF(font)
         left_w = metrics.horizontalAdvance(self._on_label)
         right_w = metrics.horizontalAdvance(self._off_label)
-
         pad_x = 4.0
         gap = 8.0
         track_w = 42.0
@@ -166,7 +161,6 @@ class LabeledPillToggle(QWidget):
         thumb_x = track_x + self._thumb_pos * thumb_travel
         thumb_y = mid_y - (thumb_h / 2.0)
         thumb_rect = QRectF(thumb_x, thumb_y, thumb_w, thumb_h)
-
         grad = QLinearGradient(thumb_rect.topLeft(), thumb_rect.bottomLeft())
         if self._checked:
             grad.setColorAt(0.0, QColor(c("accent")).lighter(120))
@@ -185,7 +179,6 @@ class LabeledPillToggle(QWidget):
         painter.drawText(QRectF(track_x + track_w + gap, 0.0, right_w, h), Qt.AlignmentFlag.AlignCenter, self._off_label)
         painter.end()
 
-
 class NewEntityButton(QPushButton):
     """Consistent '+ New' primary button with Task / Project / Condition menu."""
 
@@ -202,7 +195,6 @@ class NewEntityButton(QPushButton):
         menu.addAction(icon("project", c("project"), 14), "New project", lambda: self.create_requested.emit(NodeKind.PROJECT))
         menu.addAction(icon("condition", c("condition"), 14), "New condition", lambda: self.create_requested.emit(NodeKind.CONDITION))
         self.setMenu(menu)
-
 
 class Card(QFrame):
     clicked = pyqtSignal()
@@ -254,8 +246,7 @@ class Divider(QFrame):
         self.setFixedHeight(1)
 
 class IconButton(QPushButton):
-    def __init__(self, icon_name: str, tooltip: str = "", parent: QWidget | None = None,
-                 *, color: str | None = None, size: int = 18):
+    def __init__(self, icon_name: str, tooltip: str = "", parent: QWidget | None = None, *, color: str | None = None, size: int = 18):
         super().__init__(parent)
         self.setProperty("variant", "icon")
         self.setIcon(icon(icon_name, color or c("muted"), size))
@@ -313,8 +304,7 @@ class SegmentedControl(QWidget):
         return 0
 
 class SectionHeader(QWidget):
-    def __init__(self, title: str, subtitle: str = "",
-                 action: QWidget | None = None, parent: QWidget | None = None):
+    def __init__(self, title: str, subtitle: str = "", action: QWidget | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.setMaximumHeight(fs(58) if subtitle else fs(34))
@@ -336,8 +326,7 @@ class SectionHeader(QWidget):
         if action is not None: layout.addWidget(action)
 
 class MetricCard(Card):
-    def __init__(self, label: str, value: str = "0", hint: str = "", icon_name: str = "grid",
-                 tone_key: str = "accent", parent: QWidget | None = None):
+    def __init__(self, label: str, value: str = "0", hint: str = "", icon_name: str = "grid", tone_key: str = "accent", parent: QWidget | None = None):
         super().__init__(parent)
         self.setMinimumHeight(124)
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
@@ -373,8 +362,7 @@ class MetricCard(Card):
         if hint is not None: self.hint.setText(hint)
 
 class EmptyState(QWidget):
-    def __init__(self, title: str, body: str, icon_name: str = "flow",
-                 action: QWidget | None = None, parent: QWidget | None = None):
+    def __init__(self, title: str, body: str, icon_name: str = "flow", action: QWidget | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 42, 32, 42)

@@ -24,8 +24,9 @@ import ctypes
 import math
 import re
 import sys
+from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtGui import QColor, QFont, QPalette
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QProxyStyle, QStyle, QWidget
 
 THEME_DARK = "dark"
 THEME_GRAPHITE = "graphite"
@@ -453,12 +454,51 @@ def display_font(size: int = 10, weight: QFont.Weight = QFont.Weight.DemiBold) -
     font.setWeight(weight)
     return font
 
-def apply_theme(app: QApplication, name: str | int | None = None, *, value: int | None = None,
-                font_scale: str | float | None = None) -> str:
+class _EfosStyle(QProxyStyle):
+    def drawPrimitive(self, element, option, painter, widget=None):  # type: ignore[no-untyped-def]
+        if widget is not None and (widget.inherits("QComboBoxPrivateContainer") or widget.inherits("QComboBoxPrivateScroller")): return
+        super().drawPrimitive(element, option, painter, widget)
+
+    def pixelMetric(self, metric, option=None, widget=None):  # type: ignore[no-untyped-def]
+        if widget is not None and (widget.inherits("QComboBoxPrivateContainer") or widget.inherits("QComboBoxPrivateScroller")):
+            if metric in (
+                QStyle.PixelMetric.PM_MenuScrollerHeight,
+                QStyle.PixelMetric.PM_MenuVMargin,
+                QStyle.PixelMetric.PM_MenuHMargin,
+                QStyle.PixelMetric.PM_DefaultFrameWidth,
+            ): return 0
+        return super().pixelMetric(metric, option, widget)
+
+    def polish(self, widget):  # type: ignore[no-untyped-def]
+        result = super().polish(widget)
+        if isinstance(widget, QWidget) and widget.inherits("QComboBoxPrivateContainer"):
+            widget.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+            widget.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
+            widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        return result
+
+class _PopupDwmFilter(QObject):
+    def eventFilter(self, obj, event):  # type: ignore[no-untyped-def]
+        if event.type() == QEvent.Type.Show and sys.platform == "win32" and isinstance(obj, QWidget):
+            if obj.isWindow() and (obj.windowFlags() & Qt.WindowType.Popup):
+                try:
+                    hwnd = int(obj.winId())
+                    none_color = ctypes.c_uint(0xFFFFFFFE)  # DWMWA_COLOR_NONE
+                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        hwnd, 34, ctypes.byref(none_color), ctypes.sizeof(none_color)
+                    )
+                except Exception:
+                    pass
+        return super().eventFilter(obj, event)
+
+def apply_theme(app: QApplication, name: str | int | None = None, *, value: int | None = None, font_scale: str | float | None = None) -> str:
     if value is not None: set_theme_value(value)
     elif name is not None: set_theme(name)
     if font_scale is not None: set_font_scale(font_scale)
-    app.setStyle("Fusion")
+    app.setStyle(_EfosStyle("Fusion"))
+    if not hasattr(app, "_efos_popup_filter"):
+        app._efos_popup_filter = _PopupDwmFilter(app)  # type: ignore[attr-defined]
+        app.installEventFilter(app._efos_popup_filter)  # type: ignore[attr-defined]
     app.setFont(QFont(FONT_FAMILY, fs(10)))
     app.setStyleSheet(build_stylesheet())
     palette = QPalette()
@@ -493,7 +533,7 @@ def enable_native_title_bar(widget: QWidget) -> None:
         background = _parse_color(c("bg"))
         bg_color = background[0] | (background[1] << 8) | (background[2] << 16)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(ctypes.c_int(bg_color)), ctypes.sizeof(ctypes.c_int))
-        border = _parse_color("#3A3D42")
+        border = _parse_color(c("border_hi"))
         border_color = border[0] | (border[1] << 8) | (border[2] << 16)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(ctypes.c_int(border_color)), ctypes.sizeof(ctypes.c_int))
         corner = ctypes.c_int(2)
@@ -639,7 +679,7 @@ QPushButton[windowControl="true"] {{ background: transparent; border: 1px solid 
 QPushButton[windowControl="true"]:hover {{ background: {t['surface_3']}; color: {t['text']}; border-color: {t['border']}; }}
 QPushButton[windowControl="true"][closeButton="true"]:hover {{ background: #B3323D; color: #FFFFFF; border-color: #C8424D; }}
 
-QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDateTimeEdit, QSpinBox, QTimeEdit {{
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDateTimeEdit, QDateEdit, QSpinBox, QTimeEdit {{
     background: {t['input']};
     border: 1px solid {t['border']};
     border-radius: 8px;
@@ -648,20 +688,22 @@ QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDateTimeEdit, QSpinBox, QTimeE
     selection-background-color: {t['accent']};
     selection-color: {t['bg']};
 }}
-QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QComboBox:hover, QDateTimeEdit:hover {{ border-color: {t['border_hi']}; }}
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus {{ border-color: {t['accent']}; background: {t['input_focus']}; }}
-QLineEdit:disabled, QComboBox:disabled, QDateTimeEdit:disabled {{ color: {t['faint']}; background: {t['surface_2']}; }}
+QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QComboBox:hover, QDateTimeEdit:hover, QDateEdit:hover, QSpinBox:hover, QTimeEdit:hover {{ border-color: {t['border_hi']}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus, QDateEdit:focus, QSpinBox:focus, QTimeEdit:focus {{ border-color: {t['accent']}; background: {t['input_focus']}; }}
+QLineEdit:disabled, QComboBox:disabled, QDateTimeEdit:disabled, QDateEdit:disabled, QSpinBox:disabled, QTimeEdit:disabled {{ color: {t['faint']}; background: {t['surface_2']}; }}
 QLineEdit[invalid="true"] {{ border-color: {t['red']}; }}
 QComboBox {{ padding-right: 26px; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox QAbstractItemView {{ background: {t['surface']}; border: 1px solid {t['border_hi']}; border-radius: 8px; color: {t['text']}; selection-background-color: {t['selection']}; padding: 4px; outline: 0; }}
-QComboBox QAbstractItemView::item {{ min-height: {fs(26)}px; padding: 3px 8px; }}
+QComboBoxPrivateContainer {{ background: transparent; border: 1px solid transparent; padding: 0px; }}
+QComboBoxPrivateScroller {{ width: 0px; height: 0px; background: transparent; border: none; }}
+QComboBox QAbstractItemView {{ background: {t['input']}; border: 1px solid {t['border_hi']}; border-radius: 8px; color: {t['text']}; selection-background-color: {t['selection']}; selection-color: {t['text']}; padding: 4px; outline: 0; }}
+QComboBox QAbstractItemView::item {{ min-height: {fs(26)}px; padding: 3px 8px; border-radius: 5px; }}
 QDateTimeEdit::drop-down, QTimeEdit::drop-down {{ border: none; width: 22px; }}
+QSpinBox::up-button, QSpinBox::down-button, QTimeEdit::up-button, QTimeEdit::down-button {{ width: 0px; height: 0px; border: none; background: transparent; }}
 QCheckBox {{ color: {t['text_soft']}; spacing: 8px; font-size: {fs(12)}px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid {t['border_hi']}; background: {t['input']}; }}
 QCheckBox::indicator:hover {{ border-color: {t['green']}; }}
 QCheckBox::indicator:checked {{ background: {t['green']}; border-color: {t['green']}; }}
-
 QLabel {{ background: transparent; }}
 QLabel[role="h1"] {{ font-family: "{FONT_DISPLAY}", "Segoe UI"; font-size: {fs(27)}px; font-weight: 650; color: {t['text']}; }}
 QLabel[role="h2"] {{ font-family: "{FONT_DISPLAY}", "Segoe UI"; font-size: {fs(17)}px; font-weight: 600; color: {t['text']}; }}
@@ -675,7 +717,6 @@ QLabel[role="danger"] {{ color: {t['red']}; font-size: {fs(12)}px; }}
 QLabel[role="success"] {{ color: {t['green']}; font-size: {fs(12)}px; }}
 QLabel[role="sectionTitle"] {{ font-size: {fs(11)}px; font-weight: 700; color: {t['muted']}; letter-spacing: 1px; }}
 QLabel[badge="true"] {{ border-radius: 7px; padding: 3px 8px; font-size: {fs(10)}px; font-weight: 700; letter-spacing: 0.3px; }}
-
 QLabel[tone="ready"], QLabel[tone="resolved"], QLabel[tone="true"] {{ color: {t['green']}; background: {rgba('green', 0.11)}; border: 1px solid {rgba('green', 0.24)}; }}
 QLabel[tone="shelved"], QLabel[tone="unknown"] {{ color: {t['muted']}; background: {rgba('muted', 0.09)}; border: 1px solid {rgba('muted', 0.18)}; }}
 QLabel[tone="completed"] {{ color: {t['blue']}; background: {rgba('blue', 0.11)}; border: 1px solid {rgba('blue', 0.24)}; }}

@@ -195,7 +195,11 @@ class RecurrenceSeries:
                 day = self.by_month_day
                 text = f"{interval or 'Every '}month on day {day}"
             else: text = f"{interval or 'Every '}month"
-        else: text = f"{interval or 'Every '}year"
+        else:
+            month_name = self.starts_on.strftime("%B") if self.starts_on else ""
+            if month_name and self.by_month_day: text = f"{interval or 'Every '}year on {month_name} {self.by_month_day}"
+            elif month_name: text = f"{interval or 'Every '}year in {month_name}"
+            else: text = f"{interval or 'Every '}year"
         end = ""
         if self.occurrence_count: end = f", {self.occurrence_count} occurrences"
         elif self.until_date: end = f", until {self.until_date:%b %d, %Y}"
@@ -537,21 +541,7 @@ class SyncState:
 
 # Tables that the read-only RAG assistant may see. The Recurrence Series and its
 # template tables stay internal; execution Tasks are visible through public.tasks.
-PUBLIC_TABLES = (
-    "tasks",
-    "projects",
-    "conditions",
-    "task_preconditions",
-    "project_preconditions",
-    "task_prerequisites",
-    "project_prerequisites",
-    "task_availability_windows",
-    "notes",
-    "task_notes",
-    "project_notes",
-    "condition_notes",
-    "events",
-    "calendar_events",
-)
+PUBLIC_TABLES = ("tasks", "projects", "conditions", "task_preconditions", "project_preconditions", "task_prerequisites", "project_prerequisites",
+                 "task_availability_windows", "notes", "task_notes", "project_notes", "condition_notes", "events", "calendar_events")
 
 def refs_names(snapshot: WorkspaceSnapshot, refs: Iterable[NodeRef]) -> list[str]: return [snapshot.get_name(ref) for ref in refs]
