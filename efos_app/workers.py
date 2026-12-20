@@ -27,14 +27,7 @@ class ChatWorker(QThread):
     answer_ready = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(
-        self,
-        pipeline: RagPipeline,
-        question: str,
-        view: WorkspaceView,
-        history: list[dict[str, str]],
-        parent=None,
-    ):
+    def __init__(self, pipeline: RagPipeline, question: str, view: WorkspaceView, history: list[dict[str, str]], parent=None):
         super().__init__(parent)
         self.pipeline = pipeline
         self.question = question

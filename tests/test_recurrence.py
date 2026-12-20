@@ -6,41 +6,19 @@ arguments; the scheduler's 60-second pulse is exercised directly.
 from __future__ import annotations
 from datetime import datetime, timedelta
 import pytest
-
 from efos_app.errors import ConflictError, NotFoundError
 from efos_app.models import (AvailabilityWindow, NodeKind, NodeRef, RecurrenceFrequency, TaskState)
 from efos_app.service import EFOSService
 
 BASE = datetime(2026, 6, 1, 9, 0)  # Monday
 
-def _recurring(
-    service: EFOSService,
-    *,
-    name: str = "Daily review",
-    start: datetime = BASE,
-    duration: timedelta = timedelta(hours=1),
-    frequency: RecurrenceFrequency = RecurrenceFrequency.DAILY,
-    by_day: str | None = None,
-    by_month_day: int | None = None,
-    occurrence_count: int | None = None,
-    until_date: datetime | None = None,
-    now: datetime | None = None,
-) -> str:
+def _recurring(service: EFOSService, *, name: str = "Daily review", start: datetime = BASE, duration: timedelta = timedelta(hours=1),
+               frequency: RecurrenceFrequency = RecurrenceFrequency.DAILY, by_day: str | None = None, by_month_day: int | None = None,
+               occurrence_count: int | None = None, until_date: datetime | None = None, now: datetime | None = None) -> str:
     task = service.create_task(name, start=start, end=start + duration)
-    service.save_rule(
-        task,
-        frequency=frequency,
-        interval=1,
-        by_day=by_day,
-        by_month_day=by_month_day,
-        occurrence_count=occurrence_count,
-        until_date=until_date,
-        reset_hour=start.hour,
-        reset_minute=start.minute,
-        end_hour=(start + duration).hour,
-        end_minute=(start + duration).minute,
-        now=now or (start + timedelta(minutes=5)),
-    )
+    service.save_rule(task, frequency=frequency, interval=1, by_day=by_day, by_month_day=by_month_day, occurrence_count=occurrence_count,
+                      until_date=until_date, reset_hour=start.hour, reset_minute=start.minute, end_hour=(start + duration).hour,
+                      end_minute=(start + duration).minute, now=now or (start + timedelta(minutes=5)))
     return task
 
 def _current(service: EFOSService, series_id: str) -> str:
@@ -103,7 +81,6 @@ def test_mutable_template_applies_only_to_subsequent_executions(service):
     service.save_note(NodeRef(NodeKind.TASK, task), "Template note v1")
     service.save_task_availability(task, [AvailabilityWindow(0, 8 * 60, 12 * 60)])
     service.complete_task(task, now=BASE + timedelta(minutes=30))
-
     first_successor = _current(service, series_id)
     view = service.load_view(reconcile=False)
     assert view.snapshot.tasks[first_successor].name == "Template v1"
@@ -111,8 +88,7 @@ def test_mutable_template_applies_only_to_subsequent_executions(service):
     assert service.get_note(NodeRef(NodeKind.TASK, first_successor)) == "Template note v1"
     assert service.db.fetch_one("SELECT 1 FROM public.task_preconditions WHERE task_id = %s::uuid", (first_successor,))
 
-    # Change the template through the new current execution, including the
-    # scheduled window time.
+    # Change the template through the new current execution, including the scheduled window time.
     service.update_task(first_successor, name="Template v2")
     service.save_note(NodeRef(NodeKind.TASK, first_successor), "Template note v2")
     service.save_task_availability(first_successor, [AvailabilityWindow(1, 9 * 60, 10 * 60)])
@@ -120,7 +96,6 @@ def test_mutable_template_applies_only_to_subsequent_executions(service):
     back = service.create_condition("Template gate 2", evaluation_state=True)
     service.connect(NodeRef(NodeKind.CONDITION, back), NodeRef(NodeKind.TASK, first_successor))
     service.complete_task(first_successor, now=BASE + timedelta(days=1, hours=2, minutes=30))
-
     second_successor = _current(service, series_id)
     view = service.load_view(reconcile=False)
     second = view.snapshot.tasks[second_successor]
@@ -130,10 +105,8 @@ def test_mutable_template_applies_only_to_subsequent_executions(service):
     assert second.scheduled_end == BASE + timedelta(days=2, hours=3)
     assert service.get_note(NodeRef(NodeKind.TASK, second_successor)) == "Template note v2"
     condition_ids = service.db.fetch_all("SELECT condition_id FROM public.task_preconditions WHERE task_id = %s::uuid", (second_successor,))
-    # The template mirrors the complete current dependency set: the inherited
-    # gate and the newly attached gate.
+    # The template mirrors the complete current dependency set: the inherited gate and the newly attached gate.
     assert {str(row["condition_id"]) for row in condition_ids} == {gate, back}
-    # The earlier execution is not rewritten by later template edits.
     assert view.snapshot.tasks[task].name == "Template v1"
 
 def test_template_materializes_prerequisite_dependencies(service):
@@ -202,18 +175,13 @@ def test_propagation_occurs_exactly_once(service):
     service.complete_task(task, now=BASE + timedelta(minutes=10))
     successor = _current(service, series_id)
     count = _task_count(service, series_id)
-    # Repeated scheduler execution and a repeated termination attempt must not
-    # create another successor.
+    # Repeated scheduler execution and a repeated termination attempt must not create another successor.
     service.recurrence_pulse(now=BASE + timedelta(minutes=11))
     service.recurrence_pulse(now=BASE + timedelta(minutes=12))
     service.repo.terminate_recurring_task(task, TaskState.COMPLETED, reason="duplicate attempt", now=BASE + timedelta(minutes=13))
     assert _task_count(service, series_id) == count
     assert _current(service, series_id) == successor
-    creations = [
-        event
-        for event in service.repo.list_events(limit=1000)
-        if event["event_type"] == "recurrence.execution_created"
-    ]
+    creations = [event for event in service.repo.list_events(limit=1000) if event["event_type"] == "recurrence.execution_created"]
     assert len(creations) == 1
 
 # 8. Deferred → Completed correction within seven days
@@ -226,7 +194,6 @@ def test_deferred_to_completed_correction_within_seven_days(service):
     service.correct_execution(task, now=deferred_at + timedelta(days=6))
     view = service.load_view(reconcile=False)
     assert view.snapshot.tasks[task].current_state is TaskState.COMPLETED
-    # Correction is not reopening and must not create another successor.
     assert _current(service, series_id) == successor
     assert _task_count(service, series_id) == 2
     events = [event["event_type"] for event in service.repo.list_events(limit=1000)]
@@ -264,8 +231,6 @@ def test_counters_are_updated_only_at_finalization_and_reflect_corrections(servi
     service.defer_task(second, now=BASE + timedelta(days=1, minutes=10))
     assert _series(service, series_id).deferred_count == 0
     service.correct_execution(second, now=BASE + timedelta(days=1, minutes=20))
-    # Advance far enough to finalize both retained executions without making
-    # the just-deferred third execution due yet.
     service.recurrence_pulse(now=BASE + timedelta(days=8, hours=3))
     series = _series(service, series_id)
     assert series.completed_count == 2
@@ -307,15 +272,8 @@ def test_finalized_prerequisite_removes_its_dependency_relationship(service):
     assert service.load_view().evaluation.task_status(dependent).ready is True
     service.recurrence_pulse(now=BASE + timedelta(days=8))
     assert service.db.fetch_one("SELECT 1 FROM public.task_prerequisites WHERE source_task_id = %s::uuid", (prerequisite,)) is None
-    events = [
-        event
-        for event in service.repo.list_events(limit=1000)
-        if event["event_type"] == "dependency.removed"
-    ]
-    assert any(
-        event["details"].get("source") == NodeRef(NodeKind.TASK, prerequisite).key
-        for event in events
-    )
+    events = [event for event in service.repo.list_events(limit=1000) if event["event_type"] == "dependency.removed"]
+    assert any(event["details"].get("source") == NodeRef(NodeKind.TASK, prerequisite).key for event in events)
 
 # 14. Release of dependent Tasks when their Deferred prerequisites are deleted
 def test_deferred_prerequisite_deletion_releases_dependent_task(service):
@@ -350,7 +308,6 @@ def test_missed_occurrences_are_skipped_without_backfill(service):
     assert datetime(2026, 6, 3, 9, 0) not in scheduled
     assert datetime(2026, 6, 4, 9, 0) not in scheduled
     assert datetime(2026, 6, 5, 9, 0) in scheduled
-    # No fabricated creation or deferral history for skipped dates.
     skipped_occurrences = {datetime(2026, 6, 2, 9, 0).isoformat(), datetime(2026, 6, 3, 9, 0).isoformat(), datetime(2026, 6, 4, 9, 0).isoformat()}
     created = [
         event
@@ -460,20 +417,11 @@ def test_completed_future_task_becomes_first_execution_without_duplication(servi
     start = real_now + timedelta(days=3)
     task = service.create_task("Completed before its block", start=start, end=start + timedelta(hours=1))
     service.complete_task(task, now=real_now)  # ordinary Tasks may finish early
-    service.save_rule(
-        task,
-        frequency=RecurrenceFrequency.DAILY,
-        reset_hour=start.hour,
-        reset_minute=start.minute,
-        end_hour=(start + timedelta(hours=1)).hour,
-        end_minute=(start + timedelta(hours=1)).minute,
-        now=real_now,
-    )
+    service.save_rule(task, frequency=RecurrenceFrequency.DAILY, reset_hour=start.hour, reset_minute=start.minute,
+                      end_hour=(start + timedelta(hours=1)).hour, end_minute=(start + timedelta(hours=1)).minute, now=real_now)
     series = next(item for item in service.repo.list_series())
     assert series.current_task_id not in (None, task)
     successor = service.repo.get_task(series.current_task_id)
-    # The completed Task remains the first execution; the successor is the
-    # following occurrence, not a duplicate of the same occurrence.
     assert successor.scheduled_start == start + timedelta(days=1)
     assert service.repo.get_task(task).current_state is TaskState.COMPLETED
 

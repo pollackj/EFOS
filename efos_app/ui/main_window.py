@@ -597,7 +597,6 @@ class MainWindow(QMainWindow):
         except EFOSError as exc:
             self.show_toast(str(exc), "error")
             return
-        on_flow = (self.stack.currentIndex() == 1 and self.dashboard.stack.currentIndex() == 1)
         self.refresh_all()
         ref = NodeRef(kind, new_id)
         if self.stack.currentIndex() == 1: self.dashboard.select_flow(ref)

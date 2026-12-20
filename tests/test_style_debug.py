@@ -1,20 +1,15 @@
 """Theme regression checks: six palette stops, three appearance choices, contrast."""
 from __future__ import annotations
-
 import pytest
-
 from efos_app.ui import theme
-
 
 def test_six_palette_stops_share_the_same_token_set():
     keys = set(theme.PALETTES[0])
     assert sorted(theme.PALETTES) == [0, 1, 2, 3, 4, 5]
-    for stop in theme.THEME_STEPS:
-        assert set(theme.PALETTES[stop]) == keys
+    for stop in theme.THEME_STEPS: assert set(theme.PALETTES[stop]) == keys
     # The end points are the authored Deep Dark and Neutral Slate palettes.
     assert theme.PALETTES[0]["bg"] == "#090B10"
     assert theme.PALETTES[5]["bg"] == "#171A1F"
-
 
 def test_light_range_is_gone_and_three_appearance_choices_use_stops_0_2_4():
     assert not hasattr(theme, "THEME_LIGHT")
@@ -22,36 +17,16 @@ def test_light_range_is_gone_and_three_appearance_choices_use_stops_0_2_4():
     assert 100 not in theme.PALETTES
     # The six-stop spectrum is intact; the Settings surface offers three of it.
     assert theme.THEME_STEPS == (0, 1, 2, 3, 4, 5)
-    assert theme.APPEARANCE_OPTIONS == (
-        ("Dark", 0),
-        ("Graphite", 2),
-        ("Slate", 4),
-    )
+    assert theme.APPEARANCE_OPTIONS == (("Dark", 0), ("Graphite", 2), ("Slate", 4))
     assert theme.APPEARANCE_VALUES == (0, 2, 4)
-    assert theme.THEME_PRESETS == {
-        theme.THEME_DARK: 0,
-        theme.THEME_GRAPHITE: 2,
-        theme.THEME_SLATE: 4,
-    }
+    assert theme.THEME_PRESETS == {theme.THEME_DARK: 0, theme.THEME_GRAPHITE: 2, theme.THEME_SLATE: 4}
     assert theme.preset_name(0) == theme.THEME_DARK
     assert theme.preset_name(2) == theme.THEME_GRAPHITE
     assert theme.preset_name(4) == theme.THEME_SLATE
     assert theme.preset_name(5) == theme.THEME_SLATE
-    assert [theme.appearance_label(value) for value in theme.APPEARANCE_VALUES] == [
-        "Dark",
-        "Graphite",
-        "Slate",
-    ]
+    assert [theme.appearance_label(value) for value in theme.APPEARANCE_VALUES] == ["Dark", "Graphite", "Slate"]
     # The six stop names themselves are unchanged for the palette machinery.
-    assert [theme.theme_step_label(stop) for stop in theme.THEME_STEPS] == [
-        "Deep Dark",
-        "Charcoal",
-        "Graphite",
-        "Steel",
-        "Slate",
-        "Neutral Slate",
-    ]
-
+    assert [theme.theme_step_label(stop) for stop in theme.THEME_STEPS] == ["Deep Dark", "Charcoal", "Graphite", "Steel", "Slate", "Neutral Slate"]
 
 def test_appearance_choices_match_the_palette_stops_exactly():
     original = theme.current_theme_value()
@@ -59,20 +34,13 @@ def test_appearance_choices_match_the_palette_stops_exactly():
         for value in theme.APPEARANCE_VALUES:
             theme.set_theme_value(value)
             assert theme.current_theme_value() == value
-            for key in ("bg", "surface", "text", "accent"):
-                assert theme.c(key) == theme.PALETTES[value][key]
-    finally:
-        theme.set_theme_value(original)
-
+            for key in ("bg", "surface", "text", "accent"): assert theme.c(key) == theme.PALETTES[value][key]
+    finally: theme.set_theme_value(original)
 
 def test_stops_get_lighter_from_deep_dark_to_neutral_slate():
-    luminance = [
-        theme._relative_luminance(theme._parse_color(theme.PALETTES[stop]["bg"])[:3])
-        for stop in theme.THEME_STEPS
-    ]
+    luminance = [theme._relative_luminance(theme._parse_color(theme.PALETTES[stop]["bg"])[:3]) for stop in theme.THEME_STEPS]
     assert luminance == sorted(luminance)
     assert luminance[0] < luminance[-1]
-
 
 @pytest.mark.parametrize(
     ("persisted", "expected"),
@@ -102,9 +70,7 @@ def test_persisted_values_migrate_onto_three_appearance_choices(persisted, expec
     try:
         assert theme.normalise_appearance_value(persisted) == expected
         assert theme.set_theme_value(persisted) == expected
-    finally:
-        theme.set_theme_value(original)
-
+    finally: theme.set_theme_value(original)
 
 def test_legacy_theme_names_migrate_onto_appearance_choices():
     original = theme.current_theme_value()
@@ -119,9 +85,7 @@ def test_legacy_theme_names_migrate_onto_appearance_choices():
         assert theme.theme_value_for("dark") == 0
         assert theme.theme_value_for("40") == 4
         assert theme.set_theme("light") == 4
-    finally:
-        theme.set_theme_value(original)
-
+    finally: theme.set_theme_value(original)
 
 @pytest.mark.parametrize(
     ("state", "expected"),
@@ -141,9 +105,7 @@ def test_legacy_theme_names_migrate_onto_appearance_choices():
         ({"theme_value": None, "theme": "graphite"}, 2),
     ],
 )
-def test_persisted_ui_state_migrates_cleanly(state, expected):
-    assert theme.migrate_persisted_appearance(dict(state)) == expected
-
+def test_persisted_ui_state_migrates_cleanly(state, expected): assert theme.migrate_persisted_appearance(dict(state)) == expected
 
 def test_text_contrast_stays_legible_across_all_six_stops():
     for value in theme.THEME_STEPS:

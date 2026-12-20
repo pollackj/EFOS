@@ -63,8 +63,6 @@ class EFOSService:
         """
         self.db.connect()
         self.reconcile_recurrence()
-        # Derive execution status for any successor created above before the
-        # first current-state view is presented.
         self.load_view()
 
     def close(self) -> None:
@@ -101,10 +99,7 @@ class EFOSService:
         plan = reconcile_plan(snapshot, evaluation)
         candidates = [
             snapshot.projects[project_id]
-            for project_id in sorted(
-                plan.project_resolution_candidates,
-                key=lambda pid: (snapshot.projects[pid].name.casefold(), pid),
-            )
+            for project_id in sorted(plan.project_resolution_candidates, key=lambda pid: (snapshot.projects[pid].name.casefold(), pid))
         ]
         recommendation = recommend(snapshot, evaluation)
         return WorkspaceView(snapshot, evaluation, changes, recommendation, candidates)
@@ -115,13 +110,9 @@ class EFOSService:
         key = (kind, object_id)
         if key in self._blocked_logged: return
         try:
-            self.repo.append_event(
-                "reconciliation.blocked",
-                kind,
-                object_id,
-                f"Derived transition blocked for {name} → {target}",
-                {"error": str(exc)[:300], "target": target},
-            )
+            self.repo.append_event("reconciliation.blocked", kind, object_id,
+                                   f"Derived transition blocked for {name} → {target}",
+                                   {"error": str(exc)[:300], "target": target})
             self._blocked_logged.add(key)
         except Exception: pass
 
@@ -392,23 +383,10 @@ class EFOSService:
         """The Recurrence Series view attached to an execution Task."""
         return self.repo.get_series(task_id)
 
-    def save_rule(
-        self,
-        task_id: str,
-        *,
-        frequency: RecurrenceFrequency,
-        interval: int = 1,
-        by_day: str | None = None,
-        by_month: int | None = None,
-        by_month_day: int | None = None,
-        occurrence_count: int | None = None,
-        until_date: datetime | None = None,
-        reset_hour: int = 18,
-        reset_minute: int = 0,
-        end_hour: int = 19,
-        end_minute: int = 0,
-        now: datetime | None = None,
-    ) -> str:
+    def save_rule(self, task_id: str, *, frequency: RecurrenceFrequency, interval: int = 1, by_day: str | None = None,
+                  by_month: int | None = None, by_month_day: int | None = None, occurrence_count: int | None = None,
+                  until_date: datetime | None = None, reset_hour: int = 18, reset_minute: int = 0, end_hour: int = 19,
+                  end_minute: int = 0, now: datetime | None = None) -> str:
         """Configure recurrence by attaching the Task to a Recurrence Series."""
         series_id = self.repo.save_rule(task_id, frequency=frequency, interval=interval, by_day=by_day, by_month=by_month,
                                         by_month_day=by_month_day, occurrence_count=occurrence_count, until_date=until_date,
@@ -560,8 +538,7 @@ class EFOSService:
 
     def delete_custom_query(self, query_id: str) -> None: self.repo.delete_custom_query(query_id)
 
-    def set_custom_query_favorite(self, query_id: str, favorite: bool) -> None:
-        self.repo.set_custom_query_favorite(query_id, favorite)
+    def set_custom_query_favorite(self, query_id: str, favorite: bool) -> None: self.repo.set_custom_query_favorite(query_id, favorite)
 
     def reorder_custom_queries(self, ordered_ids: list[str]) -> None: self.repo.reorder_custom_queries(ordered_ids)
 

@@ -4,32 +4,16 @@ from datetime import date, datetime, time, timedelta
 from PyQt6.QtCore import QPoint, QTime, QTimer, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QFrame, QLabel, QPushButton
-
 from efos_app.config import APP_VERSION
-from efos_app.models import Deadline, NodeKind, NodeRef, ProjectState, RecurrenceFrequency, SyncState, TaskState
-
+from efos_app.models import Deadline, NodeKind, NodeRef, ProjectState, RecurrenceFrequency, SyncState
 from efos_app.rag_service import PRIORITY_PROMPT
 from efos_app.ui.calendar_page import GRID_PAD, HOUR_HEIGHT, DayCanvas, WeekCanvas, item_text, item_tone
 from efos_app.ui.dialogs import AvailabilityDialog, ProjectResolutionDialog
 from efos_app.ui.graph import LayoutStore
 from efos_app.ui.main_window import MainWindow
-from efos_app.ui.settings_dialog import (
-    CODE_TO_FONT_SCALE,
-    FONT_SIZE_OPTIONS,
-    FONT_SCALE_TO_CODE,
-    INSPECTOR_WIDTH_PRESETS,
-    LANDING_VIEWS,
-    nearest_inspector_width,
-)
-from efos_app.ui.theme import (
-    APPEARANCE_VALUES,
-    c as theme_color,
-    current_theme,
-    current_theme_value,
-    fs,
-    preset_name,
-    set_font_scale,
-)
+from efos_app.ui.settings_dialog import (CODE_TO_FONT_SCALE, FONT_SIZE_OPTIONS, FONT_SCALE_TO_CODE,
+                                         INSPECTOR_WIDTH_PRESETS, LANDING_VIEWS, nearest_inspector_width)
+from efos_app.ui.theme import (APPEARANCE_VALUES, c as theme_color, current_theme, current_theme_value, fs, preset_name, set_font_scale)
 from efos_app.ui.widgets import (PANE_GUTTER, PAGE_MARGIN, TOOLBAR_HEIGHT, GreenCheckBox, MetricCard)
 
 def _labels(widget) -> list[str]:  # type: ignore[no-untyped-def]
@@ -96,11 +80,7 @@ def test_window_navigation_sidebar_and_status(service, qapp):
     assert dashboard.toolbar.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
     assert dashboard.search.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
     # The status-bar version and SQL guard keep a visible gutter.
-    guard = next(
-        label
-        for label in window.findChildren(QLabel)
-        if label.text() == "READ-ONLY SQL GUARD"
-    )
+    guard = next(label for label in window.findChildren(QLabel) if label.text() == "READ-ONLY SQL GUARD")
     version_right = window.footer_version.mapToGlobal(window.footer_version.rect().topRight()).x()
     guard_left = guard.mapToGlobal(guard.rect().topLeft()).x()
     assert guard_left - version_right >= 10
@@ -151,7 +131,6 @@ def test_registry_typed_sorting_and_autocomplete(service, qapp):
     condition = service.create_condition("Lock", evaluation_state=False)
     locked = service.create_task("Delta blocked")
     service.connect(NodeRef(NodeKind.CONDITION, condition), NodeRef(NodeKind.TASK, locked))
-
     window = _window(service, qapp, "registry.json")
     window.set_page(2)
     qapp.processEvents()
@@ -271,16 +250,8 @@ def test_calendar_month_overflow_counter(service, qapp):
         "google",
         "primary",
         [
-            {
-                "id": f"evt-{index}",
-                "summary": f"Event {index}",
-                "description": "",
-                "location": "",
-                "status": "confirmed",
-                "start_at": day + timedelta(minutes=index * 30),
-                "end_at": day + timedelta(minutes=index * 30 + 25),
-                "all_day": False,
-            }
+            {"id": f"evt-{index}", "summary": f"Event {index}", "description": "", "location": "", "status": "confirmed",
+             "start_at": day + timedelta(minutes=index * 30), "end_at": day + timedelta(minutes=index * 30 + 25), "all_day": False}
             for index in range(5)
         ],
     )
@@ -302,10 +273,7 @@ def test_inspector_dependency_rows_use_available_width(service, qapp):
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
     inspector = window.dashboard.flow.inspector
-    dep_labels = [
-        label for label in inspector.findChildren(QLabel)
-        if "Obtain complete service" in label.text()
-    ]
+    dep_labels = [label for label in inspector.findChildren(QLabel) if "Obtain complete service" in label.text()]
     assert dep_labels
     assert "Obtain complete service history records" in dep_labels[0].text()
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
@@ -363,10 +331,7 @@ def test_completed_task_hidden_from_operational_views(service, qapp):
     # Registry retains it for history, sorting, and the Reopen action.
     window.set_page(2)
     qapp.processEvents()
-    names = [
-        window.registry.table.item(row, 0).text()
-        for row in range(window.registry.table.rowCount())
-    ]
+    names = [window.registry.table.item(row, 0).text() for row in range(window.registry.table.rowCount())]
     assert "Lifecycle task" in names
     service.reopen_task(task)
     window.refresh_all()
@@ -378,7 +343,6 @@ def test_completed_task_hidden_from_operational_views(service, qapp):
 def test_canvas_port_drag_creates_precondition(service, qapp):
     from PyQt6.QtCore import QPointF
     from efos_app.ui.graph import NODE_HEIGHT, NODE_WIDTH
-
     condition = service.create_condition("Drag precondition", evaluation_state=True)
     task = service.create_task("Drag target")
     window = _window(service, qapp, "drag.json")
@@ -476,14 +440,12 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
 
 def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QComboBox, QSizePolicy
     project = service.create_project("Undefined project")
     window = _window(service, qapp, "undefined_project.json")
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
     inspector = window.dashboard.flow.inspector
     labels = _labels(inspector)
-
     assert any(text.lower().startswith("requirements undefined") for text in labels)
     assert "Undefined · dependency required" in labels
     assert "DEPENDENCIES · —" in labels
@@ -504,11 +466,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
             if inspector.content.itemAt(index).widget() is widget: return index
         return -1
 
-    delete = next(
-        button
-        for button in inspector.findChildren(QPushButton)
-        if button.text() == "Delete project"
-    )
+    delete = next(button for button in inspector.findChildren(QPushButton) if button.text() == "Delete project")
     assert layout_index(delete) > layout_index(inspector._note_edit)
 
     # Long task names cannot widen the panel.
@@ -534,10 +492,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
     inspector = window.dashboard.flow.inspector
-    dep_labels = [
-        label for label in inspector.findChildren(QLabel)
-        if "Obtain complete service" in label.text()
-    ]
+    dep_labels = [label for label in inspector.findChildren(QLabel) if "Obtain complete service" in label.text()]
     assert dep_labels
     assert "Obtain complete service history records" in dep_labels[0].text()
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
@@ -635,14 +590,8 @@ def test_settings_dialog_offers_aligned_exclusive_three_option_groups(service, q
         observed["checked"] = [value for value, box in dialog.appearance_boxes.items() if box.isChecked()]
         # The two groups line up column for column: Dark/360, Graphite/390,
         # Slate/420 share the same horizontal centers.
-        observed["appearance_centers"] = [
-            label.mapToGlobal(label.rect().center()).x()
-            for label in dialog.appearance_choices.findChildren(QLabel)
-        ]
-        observed["width_centers"] = [
-            label.mapToGlobal(label.rect().center()).x()
-            for label in dialog.width_choices.findChildren(QLabel)
-        ]
+        observed["appearance_centers"] = [label.mapToGlobal(label.rect().center()).x() for label in dialog.appearance_choices.findChildren(QLabel)]
+        observed["width_centers"] = [label.mapToGlobal(label.rect().center()).x() for label in dialog.width_choices.findChildren(QLabel)]
         # Exclusive selection: choosing one unchecks the other two.
         QTest.mouseClick(dialog.appearance_boxes[4], Qt.MouseButton.LeftButton)
         QTest.mouseClick(dialog.appearance_boxes[target], Qt.MouseButton.LeftButton)
@@ -658,16 +607,12 @@ def test_settings_dialog_offers_aligned_exclusive_three_option_groups(service, q
         observed["theme_after"] = current_theme_value()
         observed["green_flow_check"] = isinstance(dialog.flow_check, GreenCheckBox)
         observed["flow_text"] = dialog.flow_check.text()
-        observed["combo"] = [
-            dialog.landing_combo.itemText(index)
-            for index in range(dialog.landing_combo.count())
-        ]
+        observed["combo"] = [dialog.landing_combo.itemText(index) for index in range(dialog.landing_combo.count())]
         dialog._close()
 
     QTimer.singleShot(80, interact)
     window.open_settings()
     qapp.processEvents()
-
     assert observed.get("dialog") is True
     assert observed["appearance_values"] == [0, 2, 4]
     assert observed["width_values"] == list(INSPECTOR_WIDTH_PRESETS)
@@ -677,10 +622,7 @@ def test_settings_dialog_offers_aligned_exclusive_three_option_groups(service, q
     assert len(observed["checked"]) == 1
     assert observed["exclusive"] == (True, 1)
     assert observed["sticky"] is True
-    assert all(
-        abs(left - right) <= 1
-        for left, right in zip(observed["appearance_centers"], observed["width_centers"])
-    )
+    assert all(abs(left - right) <= 1 for left, right in zip(observed["appearance_centers"], observed["width_centers"]))
     assert observed["width_before"] == observed["width_during"]
     assert observed["theme_after"] == target
     assert current_theme_value() == target
@@ -740,7 +682,6 @@ def test_flow_startup_auto_layout_runs_only_once(service, qapp):
     window.dashboard.show_flow()
     qapp.processEvents()
     assert calls["count"] == 1
-    # Revisiting Flow during the same launch must not re-run the layout.
     window.dashboard.show_flow()
     qapp.processEvents()
     assert calls["count"] == 1
@@ -779,7 +720,6 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     for field in ("Availability", "Schedule", "Created"): assert field in labels
     assert "Previous" not in labels
     assert "READY" in labels
-
     gate = service.create_condition("Future gate", evaluation_state=False)
     blocked = service.create_task("Gated future task")
     service.save_task_schedule(blocked, scheduled_start, scheduled_start + timedelta(hours=1))
@@ -824,7 +764,6 @@ def test_unified_two_pane_geometry_across_workspace_views(service, qapp):
     qapp.processEvents()
     assert window.chat.splitter.handleWidth() == PANE_GUTTER
     measured.append(("Assistant", window.chat.splitter))
-
     tops: list[int] = []
     bottoms: list[int] = []
     for name, splitter in measured:
@@ -838,7 +777,6 @@ def test_unified_two_pane_geometry_across_workspace_views(service, qapp):
     # Both panes start and end at the same Y in every view, and every view shares that geometry.
     assert len(set(tops)) == 1, tops
     assert len(set(bottoms)) == 1, bottoms
-
     query = window.chat.splitter.widget(1)
     assert isinstance(query, QFrame)
     assert query.property("card") is True
@@ -856,7 +794,6 @@ def test_assistant_auto_scrolls_to_bottom_and_uses_the_shared_splitter(service, 
     assert chat.splitter.handleWidth() == PANE_GUTTER
     assert isinstance(chat.splitter.widget(0), QFrame)
     assert chat.splitter.widget(0).property("card") is True
-
     long_thread = service.create_thread()
     for index in range(24):
         service.append_message(long_thread, "user", f"Question {index} " + "context " * 14)
@@ -875,17 +812,14 @@ def test_assistant_auto_scrolls_to_bottom_and_uses_the_shared_splitter(service, 
     bar = chat.stream_scroll.verticalScrollBar()
     assert bar.maximum() > 0
     assert bar.value() == bar.maximum()
-
     chat.thread_id = short_thread
     chat._load_thread(short_thread, render=True)
     settle()
     assert bar.value() == bar.maximum()
-
     chat.thread_id = long_thread
     chat._load_thread(long_thread, render=True)
     settle()
     assert bar.value() == bar.maximum()
-
     bar.setValue(0)
     window.set_page(1)
     window.set_page(3)
@@ -907,7 +841,6 @@ def test_calendar_time_grid_has_padding_and_a_closing_24_hour_border(service, qa
         assert GRID_PAD - 7 >= 5
         assert expected_height - (GRID_PAD + 24 * HOUR_HEIGHT) == GRID_PAD
         assert not canvas.grab().isNull()
-
     for view in (calendar.day_view, calendar.week_view):
         bar = view.scroll.verticalScrollBar()
         bar.setValue(0)
@@ -925,7 +858,6 @@ def test_calendar_connect_failure_always_resets_the_button_and_banner(service, q
     window.set_page(4)
     qapp.processEvents()
     calendar = window.calendar
-
     calendar.connect_button.setText("Waiting for Google…")
     calendar.connect_button.setEnabled(False)
     calendar._connect_failed("Google OAuth client credentials are not configured.")
@@ -993,21 +925,17 @@ def test_text_size_presets_scale_fs_with_a_readable_floor(service, qapp):
     original = theme_module._FONT_PRESET
     try:
         set_font_scale("standard")
-        # The 8 px floor protects small authored sizes at the default preset.
         assert fs(1) == 8
         assert fs(7) == 8
         assert fs(8) == 8
         assert fs(13) == 13
         assert fs(24) == 24
-
         set_font_scale("large")
-        # 8-11 px labels are lifted to a legible 13 px floor.
         assert fs(8) == 13
         assert fs(10) == 13
         assert fs(11) == 13
         assert fs(12) == round(12 * 1.15)
         assert fs(24) == round(24 * 1.15)
-
         set_font_scale("xlarge")
         assert fs(8) == 15
         assert fs(10) == 15
@@ -1015,18 +943,15 @@ def test_text_size_presets_scale_fs_with_a_readable_floor(service, qapp):
         assert fs(12) == round(12 * 1.30)
         assert fs(24) == round(24 * 1.30)
     finally: set_font_scale(original)
-
     assert [label for label, _code in FONT_SIZE_OPTIONS] == ["Default", "Large", "Extra Large"]
     assert FONT_SCALE_TO_CODE == {"standard": 0, "large": 1, "xlarge": 2}
     assert CODE_TO_FONT_SCALE == {0: "standard", 1: "large", 2: "xlarge"}
-
     window = _window(service, qapp, "font_size.json")
     window.change_font_scale("large")
     qapp.processEvents()
     assert window._font_scale == "large"
     assert load_ui_state().get("font_scale") == "large"
     assert fs(10) >= 13
-    # The page heading picks up the scaled size instead of a literal string.
     assert f"font-size: {fs(24)}px" in window.page_title.styleSheet()
     window.change_font_scale("xlarge")
     qapp.processEvents()
@@ -1035,7 +960,6 @@ def test_text_size_presets_scale_fs_with_a_readable_floor(service, qapp):
     assert fs(10) >= 15
     window.close()
     qapp.processEvents()
-
     reopened = _window(service, qapp, "font_size_reopened.json")
     assert reopened._font_scale == "xlarge"
     observed: dict[str, object] = {}
@@ -1054,8 +978,6 @@ def test_text_size_presets_scale_fs_with_a_readable_floor(service, qapp):
     assert observed.get("labels") == ["Default", "Large", "Extra Large"]
     assert observed.get("codes") == [0, 1, 2]
     assert observed.get("checked") == [2]
-
-    # Restore the local default so later windows open at the standard scale.
     reopened.change_font_scale("standard")
     qapp.processEvents()
     assert load_ui_state().get("font_scale") == "standard"
@@ -1077,7 +999,6 @@ def test_registry_defaults_to_operational_status_priority(service, qapp):
     parked_a = service.create_task("Alpha parked")
     service.defer_task(parked_a)
     service.load_view()
-
     window = _window(service, qapp, "registry_status.json")
     window.set_page(2)
     qapp.processEvents()
@@ -1086,11 +1007,7 @@ def test_registry_defaults_to_operational_status_priority(service, qapp):
     assert registry.sort_key == "state"
     assert registry.sort_ascending is True
 
-    def column_texts(column: int) -> list[str]:
-        return [
-            registry.table.item(row, column).text()
-            for row in range(registry.table.rowCount())
-        ]
+    def column_texts(column: int) -> list[str]: return [registry.table.item(row, column).text() for row in range(registry.table.rowCount())]
 
     # Active tasks are Dashboard-only; the Registry keeps the closed records.
     assert column_texts(1) == ["Completed", "Completed", "Deferred", "Deferred"]
@@ -1155,7 +1072,6 @@ def test_dashboard_toolbar_is_pinned_to_the_left_workspace_column(service, qapp)
     assert dashboard.right_toolbar.width() == dashboard.splitter.sizes()[1]
     assert dashboard.search.mapTo(dashboard, QPoint(0, 0)).x() == column_span()[0]
     assert abs(dashboard.search.width() - dashboard.flow_tools.width()) <= 2
-
     dashboard.show_flow()
     qapp.processEvents()
     assert dashboard.canvas_title.text() == "Dependency Canvas"
@@ -1175,8 +1091,6 @@ def test_dashboard_toolbar_is_pinned_to_the_left_workspace_column(service, qapp)
     assert not dashboard.new_button.isHidden()
     first_left = dashboard.new_button.mapTo(dashboard, QPoint(0, 0)).x()
     assert first_left >= column_right + PANE_GUTTER - 2
-
-    # A narrower window keeps the same left-column alignment.
     window.resize(1280, 800)
     qapp.processEvents()
     dashboard.sync_toolbar()
@@ -1209,15 +1123,7 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
     expected_zoom = viewport.transform().m11()
     expected_centre = viewport.mapToScene(viewport.viewport().rect().center())
     assert expected_zoom > 1.2
-
-    window._rebuild_interface(
-        index=1,
-        selected=None,
-        thread=None,
-        calendar_mode="week",
-        calendar_anchor=window.calendar.anchor,
-        flow_pending=False,
-    )
+    window._rebuild_interface(index=1, selected=None, thread=None, calendar_mode="week", calendar_anchor=window.calendar.anchor, flow_pending=False)
     qapp.processEvents()
     QTest.qWait(140)
     qapp.processEvents()
@@ -1232,7 +1138,6 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
     assert abs(centre.x() - expected_centre.x()) < 60
     assert abs(centre.y() - expected_centre.y()) < 60
 
-    # A font rebuild and a theme rebuild both preserve the same viewport state.
     for kind, apply_change in (
         ("font", lambda: window.change_font_scale("large")),
         ("theme", lambda: window.change_theme_value(2 if current_theme_value() != 2 else 4)),
@@ -1282,10 +1187,7 @@ def test_startup_refresh_confirms_an_eligible_project(service, qapp, monkeypatch
     window = _window(service, qapp, "resolution_startup.json")
     assert calls == [project]
     assert service.repo.get_project(project).current_state is ProjectState.RESOLVED
-    assert all(
-        candidate.id != project
-        for candidate in window.view.project_resolution_candidates
-    )
+    assert all(candidate.id != project for candidate in window.view.project_resolution_candidates)
     window.close()
     qapp.processEvents()
 
@@ -1304,11 +1206,7 @@ def test_startup_refresh_declines_without_repeating_the_prompt(service, qapp, mo
     assert stored.current_state is ProjectState.ACTIVE
     assert stored.resolution_conditions_unknown is True
     assert window.view.snapshot.preconditions_for(NodeRef(NodeKind.PROJECT, project)) == set()
-    assert all(
-        candidate.id != project
-        for candidate in window.view.project_resolution_candidates
-    )
-
+    assert all(candidate.id != project for candidate in window.view.project_resolution_candidates)
     window.refresh_all()
     qapp.processEvents()
     assert calls == [project]  # A declined Project is not offered again.
@@ -1339,7 +1237,6 @@ def test_scheduler_pulse_does_not_bypass_confirmation(service, qapp, monkeypatch
     monkeypatch.setattr(MainWindow, "_prompt_project_resolution", lambda self, candidate: calls.append(candidate.id) or True)
     window = _window(service, qapp, "resolution_scheduler.json")
     assert calls == []
-
     project = _eligible_project(service, "Scheduler project")
     monkeypatch.setattr(window.service, "pulse", lambda now=None: ([], []))
     window.scheduler.pulse()

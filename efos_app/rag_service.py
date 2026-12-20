@@ -175,11 +175,8 @@ class RagPipeline:
                                    "temperature": temperature, "max_tokens": max_tokens, "stream": False}
         if json_mode: payload["response_format"] = {"type": "json_object"}
         try:
-            response = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {self.config.deepseek_api_key}", "Content-Type": "application/json"},
-                json=payload, timeout=45,
-            )
+            response = requests.post(url, headers={"Authorization": f"Bearer {self.config.deepseek_api_key}", "Content-Type": "application/json"},
+                                     json=payload, timeout=45)
         except requests.RequestException as exc: raise ExternalServiceError(f"DeepSeek network request failed ({type(exc).__name__}).") from exc
         if response.status_code != 200:
             detail = ""
@@ -252,7 +249,6 @@ def _summarize_result(title: str, columns: list[str], rows: list[dict[str, Any]]
         value = rows[0].get(columns[0])
         rendered = "None" if value is None else str(value)
         return f"{prefix}{rendered}"
-
     lines = [header, ""]
     for row in rows[:50]:
         name = row.get("name") or row.get("display_name") or row.get("title")
@@ -268,9 +264,8 @@ def _summarize_result(title: str, columns: list[str], rows: list[dict[str, Any]]
             end_part = end[12:] if same_day else end
             details.append(f"Window: {start} – {end_part}")
         elif start: details.append(f"Starts: {start}")
-        handled = {"id", "name", "display_name", "title", "current_state",
-                   "evaluation_state", "state", "scheduled_start",
-                   "scheduled_end", "created_at", "updated_at"}
+        handled = {"id", "name", "display_name", "title", "current_state", "evaluation_state",
+                   "state", "scheduled_start", "scheduled_end", "created_at", "updated_at"}
         for col in columns:
             if col in handled: continue
             val = row.get(col)

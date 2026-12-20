@@ -172,10 +172,6 @@ class RecurrenceSeries:
     template_note: str = ""
     created_at: datetime | None = None
     updated_at: datetime | None = None
-    # Deadline template: offset in calendar days from each execution's
-    # occurrence date, plus an optional wall-clock time. ``None`` means the
-    # Series has no Deadline. Successor Deadlines are materialized from the
-    # successor's own occurrence date, never copied from the predecessor.
     template_deadline_offset_days: int | None = None
     template_deadline_time: time | None = None
 
