@@ -132,8 +132,7 @@ class GoogleOAuthClient:
             return value if isinstance(value, dict) else None
         except ValueError: return None
 
-    def _save(self, tokens: dict[str, Any]) -> None:
-        self.vault.set(OAUTH_SECRET_TARGET, self.config.google_client_id[:40] or "google", json.dumps(tokens))
+    def _save(self, tokens: dict[str, Any]) -> None: self.vault.set(OAUTH_SECRET_TARGET, self.config.google_client_id[:40] or "google", json.dumps(tokens))
 
     def connected(self) -> bool:
         tokens = self._load()
@@ -147,23 +146,19 @@ class GoogleOAuthClient:
         expires_at = float(tokens.get("expires_at") or 0)
         if tokens.get("access_token") and expires_at - 60 > time.time(): return str(tokens["access_token"])
         refresh_token = tokens.get("refresh_token")
-        if not refresh_token:
-            raise AuthenticationRequiredError("Google Calendar authorization expired and no refresh token is stored.")
+        if not refresh_token: raise AuthenticationRequiredError("Google Calendar authorization expired and no refresh token is stored.")
         refreshed = self._token_request(
             {"client_id": self.config.google_client_id, "client_secret": self.config.google_client_secret,
              "refresh_token": refresh_token, "grant_type": "refresh_token"}
         )
-        tokens.update(
-            {"access_token": refreshed.get("access_token"), "expires_at": time.time() + float(refreshed.get("expires_in") or 3500)}
-        )
+        tokens.update({"access_token": refreshed.get("access_token"), "expires_at": time.time() + float(refreshed.get("expires_in") or 3500)})
         if refreshed.get("refresh_token"): tokens["refresh_token"] = refreshed["refresh_token"]
         self._save(tokens)
         return str(tokens["access_token"])
 
     def _token_request(self, payload: dict[str, str]) -> dict[str, Any]:
         try: response = requests.post(TOKEN_ENDPOINT, data=payload, timeout=20)
-        except requests.RequestException as exc:
-            raise ExternalServiceError(f"Google token endpoint is unreachable ({type(exc).__name__}).") from exc
+        except requests.RequestException as exc: raise ExternalServiceError(f"Google token endpoint is unreachable ({type(exc).__name__}).") from exc
         if response.status_code != 200:
             raise AuthenticationRequiredError(
                 f"Google authorization failed (HTTP {response.status_code}). "
@@ -342,7 +337,6 @@ class CalendarService:
     # ---------------------------------------------------------------- sync
     def sync(self, *, force_full: bool = False) -> SyncState:
         if not self.config.google_calendar_id: return SyncState(status="disconnected", message="NO_CALENDAR_ID", connected=False)
-
         account = self.repo.calendar_account()
         try: token = self.oauth.access_token()
         except AuthenticationRequiredError as exc:

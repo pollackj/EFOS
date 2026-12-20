@@ -41,11 +41,7 @@ class WorkspaceView:
 
     @property
     def active_tasks(self) -> list[Task]:
-        return [
-            task
-            for task in self.snapshot.tasks.values()
-            if task.current_state.is_active
-        ]
+        return [task for task in self.snapshot.tasks.values() if task.current_state.is_active]
 
 class EFOSService:
     def __init__(self, config: AppConfig):
@@ -154,13 +150,7 @@ class EFOSService:
         self.repo.update_project(project_id, name=name)
         self.load_view()
 
-    def update_condition(
-        self,
-        condition_id: str,
-        *,
-        display_name: str,
-        evaluation_state: bool | None,
-    ) -> None:
+    def update_condition(self, condition_id: str, *, display_name: str, evaluation_state: bool | None) -> None:
         self.repo.update_condition(condition_id, display_name=display_name, evaluation_state=evaluation_state)
         self.load_view()
 
@@ -196,30 +186,18 @@ class EFOSService:
                 "This task is blocked. Resolve every precondition and "
                 "prerequisite before completing it."
             )
-        if not view.evaluation.task_status(task_id).ready:
-            raise ConflictError("The status barrier is unresolved; completion is locked.")
+        if not view.evaluation.task_status(task_id).ready: raise ConflictError("The status barrier is unresolved; completion is locked.")
         if task.is_recurring and task.scheduled_start is not None and now < task.scheduled_start:
             raise ConflictError("A recurring Task cannot be completed before its scheduled start time.")
-        if (
-            task.is_recurring
-            and task.scheduled_end is not None
-            and now >= task.scheduled_end + GRACE_PERIOD
-        ):
-            self.repo.terminate_recurring_task(
-                task_id,
-                TaskState.DEFERRED,
-                reason="automatic grace expiry",
-                now=now,
-                automatic=True,
-            )
+        if (task.is_recurring and task.scheduled_end is not None and now >= task.scheduled_end + GRACE_PERIOD):
+            self.repo.terminate_recurring_task(task_id, TaskState.DEFERRED, reason="automatic grace expiry", now=now, automatic=True)
             self.load_view()
             raise ConflictError(
                 "The four-hour grace period expired; this recurring execution "
                 "was deferred automatically."
             )
         validate_task_transition(task.current_state, TaskState.COMPLETED)
-        if task.is_recurring:
-            self.repo.terminate_recurring_task(task_id, TaskState.COMPLETED, reason="completed", now=now)
+        if task.is_recurring: self.repo.terminate_recurring_task(task_id, TaskState.COMPLETED, reason="completed", now=now)
         else: self.repo.transition_task(task_id, TaskState.COMPLETED, expected=task.current_state, reason="completed")
         self.load_view()
 
@@ -252,13 +230,8 @@ class EFOSService:
                 "Recurring executions are never reopened. Within the seven-day "
                 "correction period a deferred outcome may be corrected to completed."
             )
-        if task.current_state not in (TaskState.COMPLETED, TaskState.DEFERRED):
-            raise ConflictError("Only completed or deferred tasks can be reopened.")
-        target = (
-            TaskState.READY
-            if view.evaluation.task_status(task_id).ready
-            else TaskState.BLOCKED
-        )
+        if task.current_state not in (TaskState.COMPLETED, TaskState.DEFERRED): raise ConflictError("Only completed or deferred tasks can be reopened.")
+        target = (TaskState.READY if view.evaluation.task_status(task_id).ready else TaskState.BLOCKED)
         validate_task_transition(task.current_state, target)
         self.repo.transition_task(task_id, target, expected=task.current_state, reason="reopened")
         # Re-derive downstream entities immediately.
@@ -274,8 +247,7 @@ class EFOSService:
         self.repo.transition_project(project_id, ProjectState.SHELVED, expected=project.current_state, reason="shelved")
         self.load_view()
 
-    def unshelve_project(self, project_id: str) -> None:
-        self._project_to_active(project_id, ProjectState.SHELVED, "unshelved")
+    def unshelve_project(self, project_id: str) -> None: self._project_to_active(project_id, ProjectState.SHELVED, "unshelved")
 
     def stall_project(self, project_id: str) -> None:
         view = self.load_view(reconcile=False)
@@ -388,8 +360,7 @@ class EFOSService:
                 )
         elif target.kind is NodeKind.PROJECT:
             project = view.snapshot.projects.get(target.id)
-            if project and project.current_state is ProjectState.RESOLVED:
-                raise ConflictError("This project is resolved. Its dependency set is closed.")
+            if project and project.current_state is ProjectState.RESOLVED: raise ConflictError("This project is resolved. Its dependency set is closed.")
 
     # ---------------------------------------------------------------- deletes
     def delete_task(self, task_id: str) -> None:
@@ -439,21 +410,9 @@ class EFOSService:
         now: datetime | None = None,
     ) -> str:
         """Configure recurrence by attaching the Task to a Recurrence Series."""
-        series_id = self.repo.save_rule(
-            task_id,
-            frequency=frequency,
-            interval=interval,
-            by_day=by_day,
-            by_month=by_month,
-            by_month_day=by_month_day,
-            occurrence_count=occurrence_count,
-            until_date=until_date,
-            reset_hour=reset_hour,
-            reset_minute=reset_minute,
-            end_hour=end_hour,
-            end_minute=end_minute,
-            now=now,
-        )
+        series_id = self.repo.save_rule(task_id, frequency=frequency, interval=interval, by_day=by_day, by_month=by_month,
+                                        by_month_day=by_month_day, occurrence_count=occurrence_count, until_date=until_date,
+                                        reset_hour=reset_hour, reset_minute=reset_minute, end_hour=end_hour, end_minute=end_minute, now=now)
         self.reconcile_recurrence(now)
         self.load_view()
         return series_id
@@ -502,27 +461,13 @@ class EFOSService:
         return results
 
     # --------------------------------------------------------------- schedule
-    def schedule_collisions(
-        self,
-        start: datetime,
-        end: datetime,
-        *,
-        exclude_task_id: str | None = None,
-    ) -> list[CalendarItem]:
+    def schedule_collisions(self, start: datetime, end: datetime, *, exclude_task_id: str | None = None) -> list[CalendarItem]:
         items: list[CalendarItem] = []
         for task in self.repo.schedule_conflicts(start, end, exclude_task_id=exclude_task_id):
             assert task.scheduled_start and task.scheduled_end
             items.append(
-                CalendarItem(
-                    kind="task",
-                    id=task.id,
-                    title=task.name,
-                    start=max(task.scheduled_start, start),
-                    end=min(task.scheduled_end, end),
-                    state=task.current_state.value,
-                    read_only=False,
-                    detail="Local EFOS task block",
-                )
+                CalendarItem(kind="task", id=task.id, title=task.name, start=max(task.scheduled_start, start), end=min(task.scheduled_end, end),
+                             state=task.current_state.value, read_only=False, detail="Local EFOS task block")
             )
         for event in self.repo.calendar_events_between(start, end): items.append(event)
         items.sort(key=lambda item: item.start)
@@ -533,7 +478,7 @@ class EFOSService:
         self.load_view()
 
     def save_task_availability(self, task_id: str, windows: list[AvailabilityWindow]) -> None:
-        """Persist optional temporal availability; never changes Task Status."""
+        """Persist optional timing availability; never changes Task Status."""
         self.repo.save_task_availability(task_id, windows)
         self.load_view()
 
@@ -573,17 +518,9 @@ class EFOSService:
             if task.current_state.is_terminal: continue
             assert task.scheduled_start and task.scheduled_end
             items.append(
-                CalendarItem(
-                    kind="task",
-                    id=task.id,
-                    title=task.name,
-                    start=task.scheduled_start,
-                    end=task.scheduled_end,
-                    state=task.current_state.value,
-                    read_only=False,
-                    detail="Local EFOS task",
-                    target=NodeRef(NodeKind.TASK, task.id),
-                )
+                CalendarItem(kind="task", id=task.id, title=task.name, start=task.scheduled_start,
+                             end=task.scheduled_end, state=task.current_state.value, read_only=False,
+                             detail="Local EFOS task", target=NodeRef(NodeKind.TASK, task.id))
             )
         items.extend(self.repo.deadlines_between(start, end))
         items.extend(self.repo.calendar_events_between(start, end))
@@ -606,13 +543,8 @@ class EFOSService:
 
     def load_thread(self, thread_id: str) -> tuple[ChatThread, list[ChatMessage]]: return self.repo.load_thread(thread_id)
 
-    def append_message(
-        self,
-        thread_id: str,
-        role: str,
-        content: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> str: return self.repo.append_message(thread_id, role, content, metadata)
+    def append_message(self, thread_id: str, role: str, content: str, metadata: dict[str, Any] | None = None) -> str:
+        return self.repo.append_message(thread_id, role, content, metadata)
 
     def delete_thread(self, thread_id: str) -> None: self.repo.delete_thread(thread_id)
 
@@ -623,14 +555,8 @@ class EFOSService:
     def create_custom_query(self, label: str, prompt: str, *, favorite: bool = False) -> str:
         return self.repo.create_custom_query(label, prompt, favorite=favorite)
 
-    def update_custom_query(
-        self,
-        query_id: str,
-        *,
-        label: str,
-        prompt: str,
-        favorite: bool | None = None,
-    ) -> None: self.repo.update_custom_query(query_id, label=label, prompt=prompt, favorite=favorite)
+    def update_custom_query(self, query_id: str, *, label: str, prompt: str, favorite: bool | None = None) -> None:
+        self.repo.update_custom_query(query_id, label=label, prompt=prompt, favorite=favorite)
 
     def delete_custom_query(self, query_id: str) -> None: self.repo.delete_custom_query(query_id)
 

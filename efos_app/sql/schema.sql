@@ -10,7 +10,7 @@
 --   * Preconditions are external three-valued facts (public.conditions).
 --   * Prerequisites are internal entity states (task completed / project resolved).
 --   * Status and resolution are conjunctive (AND), derived by services.
---   * Temporal availability is a separate optional local-time model; it never
+--   * Timing availability is a separate optional local-time model; it never
 --     changes Task state, resolution, scheduling, or recurrence.
 --   * A Deadline is optional informational metadata on a Task or a Project: a
 --     required date with an optional time. On a recurring Task the Deadline is
@@ -384,7 +384,7 @@ CREATE TABLE public.recurrence_series_prerequisites (
 );
 
 --
--- Optional temporal Task availability (independent of state, schedule, recurrence)
+-- Optional timing Task availability (independent of state, schedule, recurrence)
 --
 -- No rows for a task means the 24/7 default. A row is one local-time window:
 -- weekday 0 = Monday … 6 = Sunday; minutes are measured from local midnight and

@@ -19,14 +19,12 @@ from .errors import ConflictError, NotFoundError, ValidationError
 from .models import (AvailabilityWindow, Deadline, EdgeKind, EntityStatus, Evaluation, NodeKind,
                      NodeRef, PriorityItem, Project, ProjectState, RecurrenceFrequency,
                      RecurrenceSeries, Recommendation, Task, TaskState, WorkspaceSnapshot)
-
 TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.READY: frozenset({TaskState.BLOCKED, TaskState.COMPLETED, TaskState.DEFERRED}),
     TaskState.BLOCKED: frozenset({TaskState.READY, TaskState.DEFERRED}),
     TaskState.COMPLETED: frozenset({TaskState.READY, TaskState.BLOCKED}),
     TaskState.DEFERRED: frozenset({TaskState.READY, TaskState.BLOCKED, TaskState.COMPLETED}),
 }
-
 PROJECT_TRANSITIONS: dict[ProjectState, frozenset[ProjectState]] = {
     ProjectState.ACTIVE: frozenset({ProjectState.STALLED, ProjectState.SHELVED, ProjectState.RESOLVED}),
     ProjectState.STALLED: frozenset({ProjectState.ACTIVE, ProjectState.RESOLVED}),
@@ -50,8 +48,8 @@ def validate_project_transition(current: ProjectState, target: ProjectState) -> 
 # ---------------------------------------------------------------------------
 # Workspace membership
 #
-# Membership is determined by entity state, never by record age. The Dashboard
-# (Manage and Flow) owns actionable work, the Registry owns closed records, and
+# Membership is determined by entity state, never by record age.
+# The Dashboard owns actionable work, the Registry owns closed records, and
 # Conditions remain visible in both workspaces. STALLED is an open Project state
 # that still needs intervention, so it stays on the Dashboard with ACTIVE.
 # ---------------------------------------------------------------------------
@@ -259,11 +257,7 @@ def validate_connection(snapshot: WorkspaceSnapshot, source: NodeRef, target: No
     # Task or Project source → Task or Project target.
     if source in snapshot.prerequisites_for(target): raise ConflictError("That prerequisite is already attached.")
     cycle = find_cycle_with_edge(snapshot, source.key, target.key)
-    if cycle:
-        raise ConflictError(
-            "Circular prerequisite dependency rejected: "
-            + describe_cycle(snapshot, cycle)
-        )
+    if cycle: raise ConflictError("Circular prerequisite dependency rejected: " + describe_cycle(snapshot, cycle))
     return EdgeKind.PREREQUISITE
 
 def validate_new_entity_connection(snapshot: WorkspaceSnapshot, kind: NodeKind, source: NodeRef) -> None:
@@ -423,19 +417,13 @@ def priority_narrative(snapshot: WorkspaceSnapshot, evaluation: Evaluation, now:
         lines.append("")
         lines.append(f"{item.rank}. {item.name}")
         lines.append(f"    {item.rationale}")
-    remaining = [
-        task.name
-        for task in snapshot.tasks.values()
-        if task.current_state.is_active
-        and not evaluation.task_status(task.id).ready
-    ]
+    remaining = [task.name for task in snapshot.tasks.values() if task.current_state.is_active and not evaluation.task_status(task.id).ready]
     if remaining:
         lines.append("")
         lines.append(
             "Locked and excluded from consideration: "
             + ", ".join(sorted(remaining, key=str.casefold)[:6])
-            + ("…" if len(remaining) > 6 else "")
-            + "."
+            + ("…" if len(remaining) > 6 else "") + "."
         )
     return items, "\n".join(lines)
 
@@ -589,8 +577,7 @@ def normalize_availability_windows(windows: Iterable[AvailabilityWindow]) -> lis
             weekday = int(window.weekday)
             start = int(window.start_minute)
             end = int(window.end_minute)
-        except (TypeError, ValueError) as exc:
-            raise ValidationError("Availability windows require integer day and time values.") from exc
+        except (TypeError, ValueError) as exc: raise ValidationError("Availability windows require integer day and time values.") from exc
         if not 0 <= weekday <= 6: raise ValidationError("Availability weekday must be between 0 (Monday) and 6 (Sunday).")
         if not 0 <= start < MINUTES_PER_DAY: raise ValidationError("Availability start time must be within the selected day.")
         if not 0 < end <= MINUTES_PER_DAY: raise ValidationError("Availability end time must be within the selected day.")
@@ -612,11 +599,7 @@ def availability_is_open(windows: Iterable[AvailabilityWindow], moment: datetime
     if not window_list: return True
     moment = _local_naive(moment or datetime.now())
     minutes = moment.hour * 60 + moment.minute
-    return any(
-        window.weekday == moment.weekday()
-        and window.start_minute <= minutes < window.end_minute
-        for window in window_list
-    )
+    return any(window.weekday == moment.weekday() and window.start_minute <= minutes < window.end_minute for window in window_list)
 
 def next_availability_start(windows: Iterable[AvailabilityWindow], moment: datetime | None = None) -> datetime | None:
     window_list = list(windows)

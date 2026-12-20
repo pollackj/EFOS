@@ -110,7 +110,7 @@ Status and availability
 Task Status is Ready, Blocked, Completed, or Deferred. It is derived from
 conjunctive preconditions and prerequisites.
 
-Temporal availability is separate: every new task defaults to 24/7, and an
+Timing availability is separate: every new task defaults to 24/7, and an
 optional availability dialog can restrict a task to selected weekdays and time
 windows (including multiple windows per day). Availability never changes task
 status, completion, project resolution, scheduling, or recurrence.

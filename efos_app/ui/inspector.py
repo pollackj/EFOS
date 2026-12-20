@@ -1,8 +1,8 @@
 """Shared metadata inspector used by Manage, Registry, and the Flow canvas.
 
 One component owns property editing, dependency attachment/removal, notes
-(blur-save), lifecycle actions, and delegates temporal editing (Availability,
-Schedule, Recurrence) to an attached TemporalDrawer.
+(blur-save), lifecycle actions, and delegates timing editing (Availability,
+Schedule, Recurrence) to an attached TimingDrawer.
 """
 from __future__ import annotations
 from datetime import datetime, timedelta
@@ -10,7 +10,6 @@ from PyQt6.QtCore import QDateTime, QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QDateTimeEdit, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit,
                              QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
-
 from ..errors import EFOSError
 from ..formatting import deadline_span, fmt_date, fmt_datetime, schedule_span
 from ..logic import availability_state_text, availability_summary, condition_truth_label, gate_summary
@@ -18,7 +17,7 @@ from ..models import NodeKind, NodeRef, ProjectState, Task, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import AvailabilityDialog, DeadlineDialog, RecurrenceDialog, ScheduleConflictDialog, confirm_dialog
 from .icons import icon
-from .theme import c, fs, rgba, state_color, task_age_color
+from .theme import c, fs, rgba, task_age_color
 from .widgets import Badge, Divider, ElidedLabel, IconButton, SectionLabel
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
@@ -44,17 +43,14 @@ class _ClickRaiseFrame(QFrame):
 
     def _enable_click_raise(self) -> None:
         self.installEventFilter(self)
-        for child in self.findChildren(QWidget):
-            child.installEventFilter(self)
+        for child in self.findChildren(QWidget): child.installEventFilter(self)
 
     def eventFilter(self, watched, event) -> bool:  # type: ignore[no-untyped-def]
-        if event.type() == QEvent.Type.ChildAdded and isinstance(event.child(), QWidget):
-            event.child().installEventFilter(self)
-        elif event.type() == QEvent.Type.MouseButtonPress:
-            self.raise_()
+        if event.type() == QEvent.Type.ChildAdded and isinstance(event.child(), QWidget): event.child().installEventFilter(self)
+        elif event.type() == QEvent.Type.MouseButtonPress: self.raise_()
         return super().eventFilter(watched, event)
 
-class TemporalDrawer(_ClickRaiseFrame):
+class TimingDrawer(_ClickRaiseFrame):
     """Slide-out drawer holding Availability, Schedule, Recurrence, and Deadline."""
 
     mutated = pyqtSignal(str)
@@ -63,10 +59,10 @@ class TemporalDrawer(_ClickRaiseFrame):
 
     def __init__(self, service: EFOSService, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setObjectName("TemporalDrawer")
+        self.setObjectName("TimingDrawer")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(
-            f"#TemporalDrawer {{ background: {c('surface')}; "
+            f"#TimingDrawer {{ background: {c('surface')}; "
             f"border: 1px solid {c('border_hi')}; border-radius: 12px; }}"
         )
         self.service = service
@@ -84,12 +80,12 @@ class TemporalDrawer(_ClickRaiseFrame):
         glyph = QLabel()
         glyph.setPixmap(icon("calendar", c("accent"), 15).pixmap(15, 15))
         top.addWidget(glyph)
-        eyebrow = QLabel("TEMPORAL")
+        eyebrow = QLabel("TIMING")
         eyebrow.setProperty("role", "eyebrow")
         eyebrow.setStyleSheet(f"color: {c('accent')}; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.8px;")
         top.addWidget(eyebrow)
         top.addStretch(1)
-        close_btn = IconButton("close", "Close temporal drawer")
+        close_btn = IconButton("close", "Close timing drawer")
         close_btn.clicked.connect(self._close_drawer)
         top.addWidget(close_btn)
         outer.addLayout(top)
@@ -180,11 +176,7 @@ class TemporalDrawer(_ClickRaiseFrame):
             sched_row.addWidget(save)
             clear = QPushButton("Clear")
             clear.setEnabled(task.has_schedule and not task.is_recurring)
-            clear.setToolTip(
-                "Remove the recurrence before clearing a recurring execution's schedule."
-                if task.is_recurring
-                else "Clear this schedule"
-            )
+            clear.setToolTip("Remove the recurrence before clearing a recurring execution's schedule." if task.is_recurring else "Clear this schedule")
             clear.clicked.connect(lambda _=False, tid=task.id: self._clear_schedule(tid))
             sched_row.addWidget(clear)
             sched_row.addStretch(1)
@@ -202,20 +194,12 @@ class TemporalDrawer(_ClickRaiseFrame):
             f"font-size: {fs(10)}px;"
         )
         rec_row.addWidget(summary, 1)
-        is_current_execution = (
-            is_recurring
-            and task.recurrence is not None
-            and task.recurrence.current_task_id == task.id
-        )
+        is_current_execution = (is_recurring and task.recurrence is not None and task.recurrence.current_task_id == task.id)
         if not is_recurring or is_current_execution:
             can_configure_rec = is_recurring or task.has_schedule
             edit_rec = QPushButton("Edit…" if is_recurring else "Set recurrence…")
             edit_rec.setEnabled(can_configure_rec)
-            edit_rec.setToolTip(
-                "Configure how this Task repeats"
-                if can_configure_rec
-                else "Save a Schedule first before setting recurrence."
-            )
+            edit_rec.setToolTip("Configure how this Task repeats" if can_configure_rec else "Save a Schedule first before setting recurrence.")
             edit_rec.clicked.connect(lambda _=False, tid=task.id: self._edit_recurrence(tid))
             rec_row.addWidget(edit_rec)
         if is_current_execution:
@@ -244,8 +228,7 @@ class TemporalDrawer(_ClickRaiseFrame):
                     if stamp is not None
                     else "Seven-day correction · period ended"
                 )
-            elif series.next_occurrence_at is not None:
-                lines.append(f"Next execution · {fmt_datetime(series.next_occurrence_at)}")
+            elif series.next_occurrence_at is not None: lines.append(f"Next execution · {fmt_datetime(series.next_occurrence_at)}")
             detail = _wrap_label(QLabel("\n".join(lines)))
             detail.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
             self.body.addWidget(detail)
@@ -293,7 +276,7 @@ class TemporalDrawer(_ClickRaiseFrame):
         self.adjustSize()
 
     def render_project(self, project) -> None:  # type: ignore[no-untyped-def]
-        """Projects carry only a Deadline in the Temporal Drawer."""
+        """Projects carry only a Deadline in the Timing Drawer."""
         _clear_layout(self.body)
         self._schedule_start = None
         self._schedule_end = None
@@ -522,7 +505,7 @@ class InspectorPanel(QFrame):
     mutated = pyqtSignal(str)
     toast_requested = pyqtSignal(str, str)
     closed = pyqtSignal()
-    temporal_drawer_toggled = pyqtSignal(bool)
+    timing_drawer_toggled = pyqtSignal(bool)
 
     def __init__(self, service: EFOSService, *, docs: bool = False, closeable: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
@@ -538,7 +521,7 @@ class InspectorPanel(QFrame):
         self._saved_note = ""
         self._note_dirty = False
         self._loading = False
-        self._drawer: TemporalDrawer | None = None
+        self._drawer: TimingDrawer | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -556,29 +539,12 @@ class InspectorPanel(QFrame):
         self.content.setSpacing(12)
         self.content.setSizeConstraint(QLayout.SizeConstraint.SetDefaultConstraint)
         self.scroll.setWidget(self.host)
-        # Bottom-left toggle bar for the slide-out TemporalDrawer
-        self.drawer_bar = QFrame()
-        self.drawer_bar.setStyleSheet(f"border-top: 1px solid {c('border')}; background: {c('surface')};")
-        bar_layout = QHBoxLayout(self.drawer_bar)
-        bar_layout.setContentsMargins(10, 6, 12, 6)
-        bar_layout.setSpacing(6)
-        self.drawer_button = IconButton("calendar", "Toggle temporal drawer", size=16)
-        self.drawer_button.setCheckable(True)
-        self.drawer_button.setFixedSize(28, 28)
-        self.drawer_button.clicked.connect(self._toggle_drawer)
-        bar_layout.addWidget(self.drawer_button)
-        self.drawer_label = QLabel("Temporal")
-        self.drawer_label.setStyleSheet(f"color: {c('muted')}; font-size: {fs(10)}px; font-weight: 600;")
-        bar_layout.addWidget(self.drawer_label)
-        bar_layout.addStretch(1)
-        self.drawer_bar.hide()
-        outer.addWidget(self.drawer_bar)
         self.setMinimumWidth(360)
         self.setMaximumWidth(420)
         self._empty()
 
-    def attach_temporal_drawer(self, drawer: TemporalDrawer) -> None:
-        """Bind a slide-out TemporalDrawer hosted in the parent workspace."""
+    def attach_timing_drawer(self, drawer: TimingDrawer) -> None:
+        """Bind a slide-out TimingDrawer hosted in the parent workspace."""
         self._drawer = drawer
         drawer.mutated.connect(self.mutated)
         drawer.toast_requested.connect(self.toast_requested)
@@ -589,28 +555,23 @@ class InspectorPanel(QFrame):
     def _toggle_drawer(self, checked: bool) -> None:
         if self._drawer is None: return
         self.commit_note(announce=False)
-        if checked:
+        if checked and self.can_open_timing():
             self._drawer.set_context(self.ref, self.view)
             self._drawer.show()
             self._drawer.adjustSize()
             self._drawer.raise_()
         else: self._drawer.hide()
-        self.temporal_drawer_toggled.emit(checked)
+        self.timing_drawer_toggled.emit(self._drawer.isVisible())
 
-    def _on_drawer_closed(self) -> None:
-        self.drawer_button.setChecked(False)
-        self.temporal_drawer_toggled.emit(False)
+    def can_open_timing(self) -> bool: return self.ref is not None and self.ref.kind in (NodeKind.TASK, NodeKind.PROJECT)
+
+    def _on_drawer_closed(self) -> None: self.timing_drawer_toggled.emit(False)
 
     def _sync_drawer_bar(self) -> None:
-        visible = (
-            self._drawer is not None
-            and self.ref is not None
-            and self.ref.kind in (NodeKind.TASK, NodeKind.PROJECT)
-        )
-        self.drawer_bar.setVisible(visible)
+        visible = self._drawer is not None and self.can_open_timing()
         if self._drawer is not None:
             if not visible and self._drawer.isVisible(): self._drawer.hide()
-            self.drawer_button.setChecked(self._drawer.isVisible())
+            self.timing_drawer_toggled.emit(self._drawer.isVisible())
 
 # ------------------------------------------------------------------ state
     def _empty(self) -> None:
@@ -727,7 +688,7 @@ class InspectorPanel(QFrame):
             self._sync_drawer_bar()
             if self._drawer is not None:
                 self._drawer.set_context(self.ref, self.view)
-                if self._drawer.isVisible(): QTimer.singleShot(0, lambda: self.temporal_drawer_toggled.emit(True))
+                if self._drawer.isVisible(): QTimer.singleShot(0, lambda: self.timing_drawer_toggled.emit(True))
         finally: self._loading = False
 # ------------------------------------------------------------------ header
     def _header(self, title: str, kind_text: str, state: str | None, tone: str,
@@ -837,11 +798,7 @@ class InspectorPanel(QFrame):
             complete = QPushButton("Complete task")
             complete.setProperty("variant", "primary")
             complete.setIcon(icon("check", "#FFFFFF", 14))
-            before_start = bool(
-                task.is_recurring
-                and task.scheduled_start is not None
-                and datetime.now() < task.scheduled_start
-            )
+            before_start = bool(task.is_recurring and task.scheduled_start is not None and datetime.now() < task.scheduled_start)
             complete.setEnabled(status.ready and not before_start)
             complete.setToolTip(
                 "A recurring execution cannot be completed before its scheduled start time."
@@ -871,7 +828,7 @@ class InspectorPanel(QFrame):
             actions.addWidget(reopen)
         self.content.addLayout(actions)
 
-        # 2. Core metadata summary (temporal editors live in TemporalDrawer)
+        # 2. Core metadata summary (timing editors live in TimingDrawer)
         meta: list[tuple[str, str]] = []
         if task.has_custom_availability: meta.append(("Availability", availability_summary(task.availability)))
         meta.append(("Schedule", schedule_span(task)))
@@ -939,10 +896,7 @@ class InspectorPanel(QFrame):
         if project is None:
             self._empty()
             return
-        self.content.addWidget(
-            self._header(project.name, "PROJECT", project.current_state.value, project.current_state.value, kind_key="project")
-        )
-
+        self.content.addWidget(self._header(project.name, "PROJECT", project.current_state.value, project.current_state.value, kind_key="project"))
         actions = QHBoxLayout()
         actions.setSpacing(7)
         if project.current_state in (ProjectState.ACTIVE, ProjectState.STALLED):
@@ -981,11 +935,7 @@ class InspectorPanel(QFrame):
             )
             self.content.addWidget(banner)
 
-        requirements = (
-            "Undefined · dependency required"
-            if undefined
-            else gate_summary(self.view.snapshot, self.view.evaluation, self.ref)
-        )
+        requirements = ("Undefined · dependency required" if undefined else gate_summary(self.view.snapshot, self.view.evaluation, self.ref))
         meta = [("Requirements", requirements)]
         if project.deadline is not None: meta.append(("Deadline", deadline_span(project.deadline)))
         meta.append(("Created", fmt_date(project.created_at)))
@@ -1115,8 +1065,7 @@ class InspectorPanel(QFrame):
             if cid in snapshot.conditions
             else cid,
         )
-        prerequisites = sorted(snapshot.prerequisites_for(self.ref),
-                               key=lambda source: (source.kind.value, snapshot.get_name(source).casefold()))
+        prerequisites = sorted(snapshot.prerequisites_for(self.ref), key=lambda source: (source.kind.value, snapshot.get_name(source).casefold()))
         if preconditions:
             self.content.addWidget(_sub_label("PRECONDITIONS"))
             for condition_id in preconditions:
@@ -1174,10 +1123,7 @@ class InspectorPanel(QFrame):
     def _render_unlocks(self) -> None:
         if self.ref is None or self.view is None or self.ref.kind is NodeKind.CONDITION: return
         snapshot = self.view.snapshot
-        targets = sorted(
-            snapshot.direct_downstream_targets(self.ref),
-            key=lambda target: (target.kind.value, snapshot.get_name(target).casefold()),
-        )
+        targets = sorted(snapshot.direct_downstream_targets(self.ref), key=lambda target: (target.kind.value, snapshot.get_name(target).casefold()))
         if not targets: return
         self.content.addWidget(Divider())
         self.content.addWidget(SectionLabel(f"Unlocks · {len(targets)}"))

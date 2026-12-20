@@ -192,8 +192,7 @@ class RagPipeline:
         try:
             data = response.json()
             content = data["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise ExternalServiceError("DeepSeek returned an unexpected payload.") from exc
+        except (ValueError, KeyError, IndexError, TypeError) as exc: raise ExternalServiceError("DeepSeek returned an unexpected payload.") from exc
         if not isinstance(content, str) or not content.strip(): raise ExternalServiceError("DeepSeek returned an empty response.")
         return content.strip()
 
@@ -260,18 +259,15 @@ def _summarize_result(title: str, columns: list[str], rows: list[dict[str, Any]]
         state = row.get("current_state") or row.get("evaluation_state") or row.get("state")
         start = _fmt_ts(row.get("scheduled_start"))
         end = _fmt_ts(row.get("scheduled_end"))
-
         headline = f"• {name}" if name else "• Record"
         if state: headline += f"  [{str(state).upper()}]"
         lines.append(headline)
-
         details: list[str] = []
         if start and end:
             same_day = start[:10] == end[:10]
             end_part = end[12:] if same_day else end
             details.append(f"Window: {start} – {end_part}")
         elif start: details.append(f"Starts: {start}")
-
         handled = {"id", "name", "display_name", "title", "current_state",
                    "evaluation_state", "state", "scheduled_start",
                    "scheduled_end", "created_at", "updated_at"}
@@ -281,7 +277,6 @@ def _summarize_result(title: str, columns: list[str], rows: list[dict[str, Any]]
             if val is None or val == "": continue
             label = col.replace("_", " ").capitalize()
             details.append(f"{label}: {val}")
-
         if details: lines.append(f"    {' · '.join(details)}")
 
     if len(rows) > 50: lines.append(f"\n… and {len(rows) - 50} more.")

@@ -4,7 +4,6 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QPlainTextEdit,
                              QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
-
 from ..errors import EFOSError
 from ..models import ChatMessage
 from ..rag_service import PRIORITY_PROMPT, ChatAnswer, RagPipeline
@@ -12,8 +11,7 @@ from ..service import EFOSService, WorkspaceView
 from .dialogs import CustomQueryDialog, confirm_dialog
 from .icons import icon
 from .theme import c, fs
-from .widgets import (Badge, Divider, IconButton, InspectorSplitter, NewEntityButton,
-                      PANE_GUTTER, SectionLabel, page_margins, toolbar_row)
+from .widgets import Badge, Divider, IconButton, InspectorSplitter, NewEntityButton, PANE_GUTTER, SectionLabel, page_margins, toolbar_row
 from ..workers import ChatWorker
 
 DEFAULT_PRESETS = [
@@ -63,11 +61,6 @@ class ChatPage(QWidget):
         self.cached_queries: list = []
         self._user_bubbles: list[tuple[QFrame, QLabel, str]] = []
 
-        # Assistant uses the same shell as Dashboard and Registry: 24 px page
-        # padding, one compact toolbar row, then a 20 px-gutter two-pane
-        # splitter. The right "Query the workspace" pane is the fourth
-        # Inspector-width surface (360–420 px) and shares the rounded card
-        # styling instead of bleeding into the window edge.
         root = QVBoxLayout(self)
         page_margins(root)
         root.setSpacing(12)
@@ -99,7 +92,6 @@ class ChatPage(QWidget):
         right_tb_layout.addWidget(self.new_button)
         right_tb_layout.addStretch(1)
         self.toolbar_layout.addWidget(self.right_toolbar)
-
         root.addWidget(self.toolbar)
         
         splitter = InspectorSplitter()
@@ -186,8 +178,6 @@ class ChatPage(QWidget):
         panel.setObjectName("AssistantQueryCard")
         panel.setProperty("card", True)
         panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        # The splitter owns the width; these bounds mirror the Inspector's
-        # 360–420 px interactive range.
         panel.setMinimumWidth(360)
         panel.setMaximumWidth(420)
         outer = QVBoxLayout(panel)
@@ -315,8 +305,7 @@ class ChatPage(QWidget):
             return
         self.thread_combo.blockSignals(True)
         self.thread_combo.clear()
-        for thread in threads:
-            self.thread_combo.addItem(f"{thread.title}  ·  {thread.message_count} msg", thread.id)
+        for thread in threads: self.thread_combo.addItem(f"{thread.title}  ·  {thread.message_count} msg", thread.id)
         if not threads: self.thread_combo.addItem("No conversations yet — send a query", None)
         if self.thread_id:
             index = self.thread_combo.findData(self.thread_id)

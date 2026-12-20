@@ -4,7 +4,6 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
                              QPushButton, QStackedLayout, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
-
 from ..errors import EFOSError
 from ..formatting import deadline_span, fmt_date, recurrence_span, schedule_span
 from ..logic import availability_summary, condition_truth_label, project_in_registry, ref_in_registry, task_in_registry
@@ -12,7 +11,7 @@ from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .dialogs import confirm_dialog
 from .icons import icon
-from .inspector import InspectorPanel, TemporalDrawer
+from .inspector import InspectorPanel, TimingDrawer
 from .theme import c, fs, rgba, task_age_color
 from .widgets import EmptyState, InspectorSplitter, NewEntityButton, PANE_GUTTER, SegmentedControl, page_margins, toolbar_row
 
@@ -96,19 +95,26 @@ class RegistryPage(QWidget):
         # Right toolbar zone: sits directly above the InspectorPanel
         self.right_toolbar = QWidget()
         right_tb_layout = QHBoxLayout(self.right_toolbar)
-        right_tb_layout.setContentsMargins(0, 0, 0, 0)
+        right_tb_layout.setContentsMargins(18, 0, 18, 0)
         right_tb_layout.setSpacing(8)
-
         self.new_button = NewEntityButton()
         self.new_button.create_requested.connect(self.create_requested)
         right_tb_layout.addWidget(self.new_button)
         right_tb_layout.addStretch(1)
+        
+        self.timing_button = QPushButton("TIMING")
+        self.timing_button.setCheckable(True)
+        self.timing_button.setMinimumHeight(34)
+        self.timing_button.setStyleSheet(f"QPushButton {{ padding: 0 14px; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.6px; }}")
+        self.timing_button.setEnabled(False)
+        self.timing_button.setToolTip("Open TIMING drawer (Deadline)")
+        self.timing_button.clicked.connect(lambda checked: self.inspector._toggle_drawer(checked))
+        right_tb_layout.addWidget(self.timing_button)
         self.toolbar_layout.addWidget(self.right_toolbar)
-        root.addWidget(self.toolbar)
 
+        root.addWidget(self.toolbar)
         splitter = InspectorSplitter()
-        # The shared 20 px gutter separates the sortable table from the
-        # Inspector on every workspace page.
+
         table_shell = QWidget()
         table_layout = QVBoxLayout(table_shell)
         table_layout.setContentsMargins(0, 0, 0, 0)
@@ -166,7 +172,6 @@ class RegistryPage(QWidget):
             self.empty_button,
         )
         
-        # 2. Add visual breathing room spacer directly beneath the icon
         empty_layout.addSpacing(12)
         empty_layout.addWidget(self.empty_state)
         empty_layout.addStretch(1)
@@ -175,7 +180,6 @@ class RegistryPage(QWidget):
         stack_host = QWidget()
         stack_host.setLayout(table_stack)
         table_layout.addWidget(stack_host, 1)
-
         footer = QHBoxLayout()
         footer.setSpacing(12)
         footer.setContentsMargins(0, 0, 12, 0)
@@ -188,7 +192,6 @@ class RegistryPage(QWidget):
         footer.addWidget(self.sort_label)
         table_layout.addLayout(footer)
         splitter.addWidget(table_shell)
-
         self.inspector = InspectorPanel(self.service)
         self.inspector.mutated.connect(self._inspector_mutated)
         self.inspector.toast_requested.connect(self.toast_requested)
@@ -198,13 +201,10 @@ class RegistryPage(QWidget):
         root.addWidget(splitter, 1)
         self.splitter = splitter
         splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
-
-        # The Registry Inspector shares the same Temporal Drawer component, so
-        # closed Tasks and Projects keep their Deadline editable metadata.
-        self.temporal_drawer = TemporalDrawer(self.service, self)
-        self.inspector.attach_temporal_drawer(self.temporal_drawer)
-        self.inspector.temporal_drawer_toggled.connect(lambda _open: self._position_temporal_drawer())
-        splitter.splitterMoved.connect(lambda *_args: self._position_temporal_drawer())
+        self.timing_drawer = TimingDrawer(self.service, self)
+        self.inspector.attach_timing_drawer(self.timing_drawer)
+        self.inspector.timing_drawer_toggled.connect(self._on_timing_toggled)
+        splitter.splitterMoved.connect(lambda *_args: self._position_timing_drawer())
 
         self.completer = QCompleter(self)
         self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -231,24 +231,37 @@ class RegistryPage(QWidget):
         self.view = view
         self._refresh_completer()
         self._populate()
-        # Registry selection is independent of the Dashboard, but a lifecycle
-        # transition that moves an entity out of the Registry must not leave a
-        # stale Inspector selection behind.
+
         if self._selected_ref is not None:
             if not ref_in_registry(view.snapshot, self._selected_ref):
                 self._selected_ref = None
                 self.inspector.set_ref(None, view)
             else: self.inspector.set_view(view)
         else: self.inspector.set_ref(None, view)
+        self._sync_timing_button()
 
-    def _position_temporal_drawer(self) -> None:
-        if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
-        self.temporal_drawer.adjustSize()
+    def _position_timing_drawer(self) -> None:
+        if not hasattr(self, "timing_drawer") or not hasattr(self, "inspector"): return
+        self.timing_drawer.adjustSize()
         insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
-        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 20)
-        y = max(8, self.height() - self.temporal_drawer.height() - 8)
-        self.temporal_drawer.move(x, y)
-        if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()
+        x = max(8, insp_top_left.x() + max(0, (self.inspector.width() - self.timing_drawer.width()) // 2))
+        y = max(8, insp_top_left.y())
+        self.timing_drawer.move(x, y)
+        if self.timing_drawer.isVisible(): self.timing_drawer.raise_()
+
+    def _on_timing_toggled(self, is_open: bool) -> None:
+        self.timing_button.blockSignals(True)
+        self.timing_button.setChecked(bool(is_open))
+        self.timing_button.blockSignals(False)
+        self._sync_timing_button()
+
+    def _sync_timing_button(self) -> None:
+        can_open = self.inspector.can_open_timing()
+        self.timing_button.setEnabled(can_open)
+        if not can_open:
+            self.timing_button.blockSignals(True)
+            self.timing_button.setChecked(False)
+            self.timing_button.blockSignals(False)
 
     def _sync_toolbar_geometry(self) -> None:
         if self._syncing_toolbar or not hasattr(self, "right_toolbar") or not hasattr(self, "splitter"): return
@@ -263,12 +276,12 @@ class RegistryPage(QWidget):
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         QTimer.singleShot(0, self._sync_toolbar_geometry)
-        QTimer.singleShot(0, self._position_temporal_drawer)
+        QTimer.singleShot(0, self._position_timing_drawer)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._sync_toolbar_geometry()
-        self._position_temporal_drawer()
+        self._position_timing_drawer()
 
     def shutdown(self) -> None: self.inspector.commit_note(announce=False)
 
@@ -285,6 +298,7 @@ class RegistryPage(QWidget):
         self._update_headers()
         self._refresh_completer()
         self._populate()
+        self._sync_timing_button()
 
     def _headers(self) -> tuple[list[str], list[str]]:
         if self.kind is NodeKind.TASK: return TASK_HEADERS, TASK_KEYS
@@ -329,23 +343,9 @@ class RegistryPage(QWidget):
         kinds = [self.kind] if self.kind else [NodeKind.TASK, NodeKind.PROJECT, NodeKind.CONDITION]
         for kind in kinds:
             refs = []
-            if kind is NodeKind.TASK:
-                refs = [
-                    NodeRef(kind, task.id)
-                    for task in snapshot.tasks.values()
-                    if task_in_registry(task)
-                ]
-            elif kind is NodeKind.PROJECT:
-                refs = [
-                    NodeRef(kind, project.id)
-                    for project in snapshot.projects.values()
-                    if project_in_registry(project)
-                ]
-            else:
-                refs = [
-                    NodeRef(kind, condition.id)
-                    for condition in snapshot.conditions.values()
-                ]
+            if kind is NodeKind.TASK: refs = [NodeRef(kind, task.id) for task in snapshot.tasks.values() if task_in_registry(task)]
+            elif kind is NodeKind.PROJECT: refs = [NodeRef(kind, project.id) for project in snapshot.projects.values() if project_in_registry(project)]
+            else: refs = [NodeRef(kind, condition.id) for condition in snapshot.conditions.values()]
             for ref in sorted(refs, key=lambda item: snapshot.get_name(item).casefold()):
                 label = f"{kind.label} · {snapshot.get_name(ref)}"
                 if self.kind is None: label += f"  ({snapshot.get_state(ref)})"
@@ -379,6 +379,7 @@ class RegistryPage(QWidget):
         self._selected_ref = ref
         self.inspector.set_ref(ref, self.view)
         self.search.setFocus()
+        self._sync_timing_button()
 
     # ---------------------------------------------------------------- populate
     def _rows(self) -> list[dict]:
@@ -465,13 +466,7 @@ class RegistryPage(QWidget):
         query = self.search.text().strip().casefold()
         rows = self._rows()
         if self.kind is not None: rows = [row for row in rows if row["kind"] == self.kind.value]
-        if query:
-            rows = [
-                row
-                for row in rows
-                if query in str(row["name"]).casefold()
-                or query in str(row["state"]).casefold()
-            ]
+        if query: rows = [row for row in rows if query in str(row["name"]).casefold() or query in str(row["state"]).casefold()]
         rows = self._sorted(rows)
         self.rows = rows
         self.table.blockSignals(True)
@@ -497,9 +492,7 @@ class RegistryPage(QWidget):
         self.table.blockSignals(False)
         has_rows = bool(rows)
         self.table_stack.setCurrentWidget(self.table if has_rows else self.empty_overlay)
-        total = len(self._rows()) if self.kind is None else len(
-            [row for row in self._rows() if row["kind"] == self.kind.value]
-        )
+        total = len(self._rows()) if self.kind is None else len([row for row in self._rows() if row["kind"] == self.kind.value])
         filtered_note = f" · {len(rows)} matching" if query or self.kind is None else ""
         self.count_label.setText(f"{len(rows)} of {total} record{'s' if total != 1 else ''}{filtered_note}")
         direction = "ascending" if self.sort_ascending else "descending"
@@ -518,11 +511,7 @@ class RegistryPage(QWidget):
             if key == "name": cells.append((row["name"], c("text"), "left"))
             elif key == "kind": cells.append((str(row["kind"]).title(), c("muted"), "left"))
             elif key == "state":
-                label = (
-                    condition_truth_label(row["value"])
-                    if row["kind"] == "condition"
-                    else str(row["state"]).title()
-                )
+                label = (condition_truth_label(row["value"]) if row["kind"] == "condition" else str(row["state"]).title())
                 if row["kind"] == "task" and row["state"] == "completed" and row.get("age_color"): color_value = row["age_color"]
                 else: color_value = colors.get(str(row["state"]), c("text_soft"))
                 cells.append((label, color_value, "left"))
@@ -545,17 +534,9 @@ class RegistryPage(QWidget):
                 state = str(row.get("state", "")).casefold()
                 if self.kind is None:
                     pair = (kind_val, state)
-                    rank = (
-                        ALL_STATE_PRIORITY.index(pair)
-                        if pair in ALL_STATE_PRIORITY
-                        else len(ALL_STATE_PRIORITY)
-                    )
+                    rank = (ALL_STATE_PRIORITY.index(pair) if pair in ALL_STATE_PRIORITY else len(ALL_STATE_PRIORITY))
                 elif kind_val == "task":
-                    rank = (
-                        TASK_STATUS_PRIORITY.index(state)
-                        if state in TASK_STATUS_PRIORITY
-                        else len(TASK_STATUS_PRIORITY)
-                    )
+                    rank = (TASK_STATUS_PRIORITY.index(state) if state in TASK_STATUS_PRIORITY else len(TASK_STATUS_PRIORITY))
                 else: rank = STATE_ORDER.get(state, 99)
                 return (rank, str(row.get("name", "")).casefold())
             if key == "value": return (VALUE_ORDER.get(row.get("value"), 1), str(row.get("name", "")).casefold())
@@ -593,6 +574,7 @@ class RegistryPage(QWidget):
             if not self.inspector.commit_note(): return
             self._selected_ref = ref
             self.inspector.set_ref(ref, self.view)
+        self._sync_timing_button()
 
     def open_ref(self, ref: NodeRef) -> None:
         """Select a Registry-eligible entity, switching the filter if needed."""
@@ -612,6 +594,7 @@ class RegistryPage(QWidget):
         self._select_ref(ref)
         self.inspector.set_ref(ref, self.view)
         self._selected_ref = ref
+        self._sync_timing_button()
 
     def _inspector_mutated(self, message: str) -> None:
         if self._selected_ref is not None and self.view is not None:
@@ -631,18 +614,13 @@ class RegistryPage(QWidget):
             task = self.view.snapshot.tasks.get(ref.id)
             if task and task.current_state in (TaskState.COMPLETED, TaskState.DEFERRED):
                 if task.is_recurring:
-                    # A recurring execution is never reopened. A deferred
-                    # outcome can be corrected inside its retention period.
                     if task.current_state is TaskState.DEFERRED: menu.addAction("Correct to completed", lambda: self._correct(ref))
                 else: menu.addAction("Reopen task", lambda: self._reopen(ref))
         elif ref.kind is NodeKind.PROJECT:
             project = self.view.snapshot.projects.get(ref.id)
-            if project and project.current_state is ProjectState.SHELVED:
-                menu.addAction("Unshelve project", lambda: self._unshelve(ref))
-            if project and project.current_state is ProjectState.STALLED:
-                menu.addAction("Reactivate project", lambda: self._reactivate(ref))
-            if project and project.current_state is ProjectState.RESOLVED:
-                menu.addAction("Reopen project", lambda: self._reopen_project(ref))
+            if project and project.current_state is ProjectState.SHELVED: menu.addAction("Unshelve project", lambda: self._unshelve(ref))
+            if project and project.current_state is ProjectState.STALLED: menu.addAction("Reactivate project", lambda: self._reactivate(ref))
+            if project and project.current_state is ProjectState.RESOLVED: menu.addAction("Reopen project", lambda: self._reopen_project(ref))
         menu.addAction("Delete record", lambda: self._delete(ref))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 

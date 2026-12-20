@@ -102,7 +102,6 @@ def load_ui_state() -> dict:
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError, ConfigurationError): return {}
 
-
 def save_ui_state(values: dict) -> None:
     current = load_ui_state()
     current.update({key: value for key, value in values.items() if value is not None})
@@ -129,11 +128,7 @@ def save_runtime_profile(values: dict) -> None:
     """
     path = runtime_profile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    clean = {
-        key: values[key]
-        for key in ("host", "port", "user", "database", "admin_user", "calendar_id")
-        if key in values
-    }
+    clean = {key: values[key] for key in ("host", "port", "user", "database", "admin_user", "calendar_id") if key in values}
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(clean, indent=2), encoding="utf-8")
     temporary.replace(path)
@@ -191,8 +186,7 @@ class AppConfig:
     def profile(self) -> DbProfile: return DbProfile(self.db_host, self.db_port, self.db_user, self.db_password, self.db_name)
 
     @property
-    def admin_profile(self) -> DbProfile:
-        return DbProfile(self.db_host, self.db_port, self.admin_user, self.admin_password or self.db_password, "postgres")
+    def admin_profile(self) -> DbProfile: return DbProfile(self.db_host, self.db_port, self.admin_user, self.admin_password or self.db_password, "postgres")
 
     def dsn(self, *, database: str | None = None) -> str: return self.profile.dsn(database=database)
 
@@ -223,7 +217,6 @@ class AppConfig:
         port_text = str(runtime.get("port") or value("EFOS_DB_PORT", "5432"))
         try: port = int(port_text)
         except ValueError as exc: raise ConfigurationError("EFOS_DB_PORT must be an integer.") from exc
-
         database = runtime.get("database") or value("EFOS_DB_NAME", "efos")
         host = runtime.get("host") or value("EFOS_DB_HOST", "localhost")
         admin_user = runtime.get("admin_user") or value("EFOS_ADMIN_USER", "postgres")

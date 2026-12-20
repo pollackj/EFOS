@@ -1,13 +1,12 @@
 """Modal dialogs: creation, recurrence, collisions, setup, and schema errors."""
 from __future__ import annotations
-import ctypes, secrets, sys
+import secrets
 from datetime import date, datetime, time
-from PyQt6.QtCore import QDate, QEvent, QObject, Qt, QTime
+from PyQt6.QtCore import QDate, Qt, QTime
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QFrame, QGridLayout,
                              QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                              QPushButton, QScrollArea, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
-
 from ..config import DbProfile, save_runtime_password, save_runtime_profile
 from ..db import provision_database, test_connection
 from ..errors import EFOSError
@@ -456,7 +455,7 @@ class RecurrenceDialog(BaseDialog):
         }
 
 class AvailabilityDialog(BaseDialog):
-    """Optional temporal availability editor.
+    """Optional timing availability editor.
 
     Availability is intentionally separate from Status, the scheduled block, and
     recurrence. It defaults to 24/7 and never changes dependency evaluation.

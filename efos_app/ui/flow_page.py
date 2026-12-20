@@ -1,12 +1,12 @@
 """Flow workspace: the flat dependency canvas plus the shared inspector."""
 from __future__ import annotations
 from PyQt6.QtCore import QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QFrame, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QFrame, QVBoxLayout, QWidget
 from ..errors import EFOSError
 from ..models import NodeRef
 from ..service import EFOSService, WorkspaceView
 from .graph import FlowScene, FlowView, LayoutStore
-from .inspector import InspectorPanel, TemporalDrawer
+from .inspector import FlowGuideDrawer, InspectorPanel, TimingDrawer
 from .theme import fs
 from .widgets import InlineBanner, InspectorSplitter
 
@@ -14,9 +14,8 @@ class FlowWorkspace(QWidget):
     create_requested = pyqtSignal(object)
     mutated = pyqtSignal(str)
     toast_requested = pyqtSignal(str, str)
-    # Emitted when the user selects a node on the canvas. The Dashboard uses it
-    # to mirror the selection into Manage when Linked mode is active.
     selection_changed = pyqtSignal(object)
+    layout_mode_changed = pyqtSignal(str)
 
     def __init__(self, service: EFOSService, layout_store: LayoutStore, parent: QWidget | None = None):
         super().__init__(parent)
@@ -28,9 +27,6 @@ class FlowWorkspace(QWidget):
         # A zoom/centre snapshot captured before a theme or font rebuild; the
         # next refresh applies it instead of auto-fitting the canvas.
         self._pending_view_state: dict | None = None
-        # The Dashboard page owns the single compact toolbar (Manage | Flow,
-        # canvas tools, create actions) and this page fills the stack directly,
-        # so the canvas and Inspector start at the same Y as every other page.
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(max(8, fs(9)))
@@ -49,7 +45,6 @@ class FlowWorkspace(QWidget):
         self.viewport = FlowView(self.scene)
         canvas_layout.addWidget(self.viewport, 1)
         splitter.addWidget(canvas_shell)
-
         self.inspector = InspectorPanel(service, docs=True)
         self.inspector.mutated.connect(self.mutated)
         self.inspector.toast_requested.connect(self.toast_requested)
@@ -57,12 +52,14 @@ class FlowWorkspace(QWidget):
         splitter.setSizes([900, 360])
         splitter.setStretchFactor(0, 1)
         root.addWidget(splitter, 1)
-        self.splitter = splitter
 
-        self.temporal_drawer = TemporalDrawer(service, self)
-        self.inspector.attach_temporal_drawer(self.temporal_drawer)
-        self.inspector.temporal_drawer_toggled.connect(lambda _open: self._position_temporal_drawer())
-        splitter.splitterMoved.connect(lambda *_args: self._position_temporal_drawer())
+        self.splitter = splitter
+        self.flow_guide = FlowGuideDrawer(self)
+        self.timing_drawer = TimingDrawer(service, self)
+        self.inspector.attach_timing_drawer(self.timing_drawer)
+        self.inspector.timing_drawer_toggled.connect(lambda _open: self._position_canvas_overlays())
+        splitter.splitterMoved.connect(lambda *_args: self._position_canvas_overlays())
+
         self.scene.selection_changed.connect(self._selection_changed)
         self.scene.connect_requested.connect(self._connect)
         self.scene.edge_delete_requested.connect(self._disconnect)
@@ -135,11 +132,7 @@ class FlowWorkspace(QWidget):
         return False
 
     def apply_selection(self, ref: NodeRef | None) -> bool:
-        """Select a node (or clear) without re-emitting the user-selection signal.
-
-        Used by the Dashboard's Linked/Unlinked controller and by refresh
-        reconciliation so a programmatic mirror cannot feed back into Manage.
-        """
+        """Select a node (or clear) without re-emitting the user-selection signal."""
         if ref is not None and ref.key not in self.scene.node_items: return False
         self.scene.blockSignals(True)
         try: self.scene.select_ref(ref)
@@ -200,7 +193,8 @@ class FlowWorkspace(QWidget):
     def layout_mode(self) -> str: return self.scene.layout_mode
 
     def set_layout_mode(self, mode: str, *, relayout: bool = True) -> None:
-        self.scene.layout_mode = "sink" if mode == "sink" else "source"
+        normalized = "sink" if mode == "sink" else "source"
+        self.scene.layout_mode = normalized
         if relayout: self._auto_layout()
 
     def _auto_layout(self) -> None:
@@ -213,20 +207,39 @@ class FlowWorkspace(QWidget):
 
     def _banner_hint(self) -> None: return
 
-    def _position_temporal_drawer(self) -> None:
-        if not hasattr(self, "temporal_drawer") or not hasattr(self, "inspector"): return
-        self.temporal_drawer.adjustSize()
+    def _toggle_flow_guide(self, checked: bool) -> None:
+        if checked:
+            self._position_canvas_overlays()
+            self.flow_guide.show()
+            self.flow_guide.raise_()
+            if hasattr(self, "timing_drawer") and self.timing_drawer.isVisible(): self.timing_drawer.raise_()
+        else: self.flow_guide.hide()
+
+    def _position_timing_drawer(self) -> None:
+        if not hasattr(self, "timing_drawer") or not hasattr(self, "inspector"): return
+        self.timing_drawer.adjustSize()
+        canvas_top = self.canvas_shell.mapTo(self, self.canvas_shell.rect().topLeft()).y()
         insp_top_left = self.inspector.mapTo(self, self.inspector.rect().topLeft())
-        canvas_bottom = self.canvas_shell.mapTo(self, self.canvas_shell.rect().bottomLeft()).y() + 1
-        x = max(8, insp_top_left.x() - self.temporal_drawer.width() - 20)
-        y = max(8, canvas_bottom - self.temporal_drawer.height())
-        self.temporal_drawer.move(x, y)
-        if self.temporal_drawer.isVisible(): self.temporal_drawer.raise_()
+        x = max(8, insp_top_left.x() + max(0, (self.inspector.width() - self.timing_drawer.width()) // 2))
+        y = max(8, canvas_top)
+        self.timing_drawer.move(x, y)
+        if self.timing_drawer.isVisible(): self.timing_drawer.raise_()
+
+    def _position_canvas_overlays(self) -> None:
+        self._position_timing_drawer()
+        if hasattr(self, "flow_guide") and hasattr(self, "canvas_shell"):
+            self.flow_guide.adjustSize()
+            canvas_top_right = self.canvas_shell.mapTo(self, self.canvas_shell.rect().topRight())
+            gx = max(8, canvas_top_right.x() + 1 - self.flow_guide.width())
+            gy = max(8, canvas_top_right.y())
+            self.flow_guide.move(gx, gy)
+            if self.flow_guide.isVisible(): self.flow_guide.raise_()
+        if hasattr(self, "timing_drawer") and self.timing_drawer.isVisible(): self.timing_drawer.raise_()
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
-        QTimer.singleShot(0, self._position_temporal_drawer)
+        QTimer.singleShot(0, self._position_canvas_overlays)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
-        self._position_temporal_drawer()
+        self._position_canvas_overlays()

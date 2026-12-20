@@ -8,12 +8,10 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter,
                          QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsPathItem, QGraphicsScene, QGraphicsView
-
 from ..formatting import fmt_datetime
 from ..logic import condition_truth_label, project_in_dashboard, task_in_dashboard
 from ..models import Condition, Edge, EdgeKind, NodeKind, NodeRef, Project, ProjectState, Task, TaskState
@@ -55,8 +53,7 @@ class LayoutStore:
                     except (TypeError, ValueError): continue
         return result
 
-    def set_position(self, key: str, x: float, y: float) -> None:
-        self._data.setdefault(self.namespace, {})[key] = [round(x, 2), round(y, 2)]
+    def set_position(self, key: str, x: float, y: float) -> None: self._data.setdefault(self.namespace, {})[key] = [round(x, 2), round(y, 2)]
 
     def set_positions(self, positions: dict[str, tuple[float, float]]) -> None:
         self._data[self.namespace] = {key: [round(x, 2), round(y, 2)] for key, (x, y) in positions.items()}
@@ -164,34 +161,18 @@ class FlowNodeItem(QGraphicsObject):
 
     @property
     def task(self) -> Task | None:
-        return (
-            self.snapshot.tasks.get(self.ref.id)
-            if self.ref.kind is NodeKind.TASK
-            else None
-        )
+        return (self.snapshot.tasks.get(self.ref.id) if self.ref.kind is NodeKind.TASK else None)
 
     @property
     def project(self) -> Project | None:
-        return (
-            self.snapshot.projects.get(self.ref.id)
-            if self.ref.kind is NodeKind.PROJECT
-            else None
-        )
+        return (self.snapshot.projects.get(self.ref.id) if self.ref.kind is NodeKind.PROJECT else None)
 
     @property
     def condition(self) -> Condition | None:
-        return (
-            self.snapshot.conditions.get(self.ref.id)
-            if self.ref.kind is NodeKind.CONDITION
-            else None
-        )
+        return (self.snapshot.conditions.get(self.ref.id) if self.ref.kind is NodeKind.CONDITION else None)
 
     def _dependency_text(self) -> str:
-        pre = sum(
-            1
-            for cid in self.snapshot.preconditions_for(self.ref)
-            if self.evaluation.condition_value(cid) is not True
-        )
+        pre = sum(1 for cid in self.snapshot.preconditions_for(self.ref) if self.evaluation.condition_value(cid) is not True)
         req = 0
         for source in self.snapshot.prerequisites_for(self.ref):
             if source.kind is NodeKind.TASK:
@@ -227,10 +208,8 @@ class FlowNodeItem(QGraphicsObject):
         return self.ref.kind.value.upper()
 
     def _state_text(self) -> tuple[str, str] | None:
-        if self.ref.kind is NodeKind.TASK and self.task:
-            return self.task.current_state.label.upper(), self.task.current_state.value
-        if self.ref.kind is NodeKind.PROJECT and self.project:
-            return self.project.current_state.label.upper(), self.project.current_state.value
+        if self.ref.kind is NodeKind.TASK and self.task: return self.task.current_state.label.upper(), self.task.current_state.value
+        if self.ref.kind is NodeKind.PROJECT and self.project: return self.project.current_state.label.upper(), self.project.current_state.value
         return None
 
     def _condition_value(self) -> bool | None:
@@ -314,11 +293,7 @@ class FlowNodeItem(QGraphicsObject):
             if self.task.scheduled_end: footer += " · " + self.task.scheduled_end.strftime("%H:%M")
             painter.drawText(QRectF(16, NODE_HEIGHT - 27, 150, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, footer)
         elif self.ref.kind is NodeKind.PROJECT and self.project:
-            footer = (
-                "Requirements Undefined"
-                if self.project.resolution_conditions_unknown
-                else "Requirements defined"
-            )
+            footer = ("Requirements Undefined" if self.project.resolution_conditions_unknown else "Requirements defined")
             painter.drawText(QRectF(16, NODE_HEIGHT - 27, 165, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, footer)
         elif self.ref.kind is NodeKind.CONDITION and self.condition:
             painter.drawText(QRectF(16, NODE_HEIGHT - 27, 120, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Click to toggle")
@@ -364,8 +339,7 @@ class FlowNodeItem(QGraphicsObject):
     def mouseReleaseEvent(self, event):  # type: ignore[no-untyped-def]
         super().mouseReleaseEvent(event)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.position_committed.emit(self.ref.key, self.pos().x(), self.pos().y())
+        if event.button() == Qt.MouseButton.LeftButton: self.position_committed.emit(self.ref.key, self.pos().x(), self.pos().y())
 
     def mouseDoubleClickEvent(self, event):  # type: ignore[no-untyped-def]
         if event.button() == Qt.MouseButton.LeftButton:
@@ -432,8 +406,8 @@ class EdgeItem(QGraphicsItem):
         selected = self.isSelected()
         color = QColor(c(self._color_key))
         alpha = 245 if selected or self._hover else 165
-        pen = QPen(QColor(color.red(), color.green(), color.blue(), alpha), 2.2 if selected or self._hover else 1.6,
-                   Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        pen = QPen(QColor(color.red(), color.green(), color.blue(), alpha),
+                   2.2 if selected or self._hover else 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         if self.edge.kind is EdgeKind.PREREQUISITE: pen.setStyle(Qt.PenStyle.SolidLine)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -560,14 +534,8 @@ class FlowScene(QGraphicsScene):
         positions: dict[str, tuple[float, float]] = {}
         snapshot = view.snapshot
         ref_set = set(refs)
-
-        all_edges = [
-            edge
-            for edge in snapshot.edges()
-            if edge.source in ref_set and edge.target in ref_set
-        ]
+        all_edges = [edge for edge in snapshot.edges() if edge.source in ref_set and edge.target in ref_set]
         connected_refs = {e.source for e in all_edges} | {e.target for e in all_edges}
-
         chain_refs = [ref for ref in refs if ref in connected_refs]
         standalone_tasks = [ref for ref in refs if ref.kind == NodeKind.TASK and ref not in connected_refs]
         standalone_projects = [ref for ref in refs if ref.kind == NodeKind.PROJECT and ref not in connected_refs]
@@ -646,7 +614,7 @@ class FlowScene(QGraphicsScene):
         for sink in sinks:
             if sink not in placed:
                 _place_subtree(sink)
-                cursor_y += NODE_GAP_Y * 0.5  # Extra breathing room between project groups
+                cursor_y += NODE_GAP_Y * 0.5
 
         for ref in sorted(chain_refs, key=lambda r: snapshot.get_name(r).casefold()):
             if ref not in placed: _place_subtree(ref)
@@ -929,8 +897,7 @@ class FlowView(QGraphicsView):
         try: zoom = float(state.get("zoom", 1.0))
         except (TypeError, ValueError): zoom = 1.0
         zoom = max(0.32, min(2.2, zoom))
-        try:
-            centre = QPointF(float(state.get("center_x", 0.0)), float(state.get("center_y", 0.0)))
+        try: centre = QPointF(float(state.get("center_x", 0.0)), float(state.get("center_y", 0.0)))
         except (TypeError, ValueError): centre = QPointF(0.0, 0.0)
         self.resetTransform()
         if abs(zoom - 1.0) > 1e-6: self.scale(zoom, zoom)

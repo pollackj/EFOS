@@ -19,7 +19,6 @@ class ConnectionProbeWorker(QThread):
         try: status = self.service.connection_status()
         except Exception as exc:  # pragma: no cover - defensive
             from .models import ConnectionStatus
-
             config = self.service.config
             status = ConnectionStatus(False, config.db_host, config.db_port, config.db_name, str(exc))
         self.result_ready.emit(status)

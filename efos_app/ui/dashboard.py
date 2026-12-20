@@ -1,21 +1,19 @@
 """Overview and the primary Dashboard workspace with Manage and Flow tabs."""
 from __future__ import annotations
 from datetime import datetime, timedelta
-from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QRectF, QStringListModel, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
-
-from ..formatting import deadline_span, schedule_span, truncate
+from PyQt6.QtWidgets import QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from ..formatting import schedule_span, truncate
 from ..logic import active_deadlines, availability_summary, project_in_dashboard, ref_in_dashboard, task_in_dashboard
 from ..models import NodeKind, NodeRef, ProjectState, TaskState
 from ..service import EFOSService, WorkspaceView
 from .flow_page import FlowWorkspace
 from .graph import LayoutStore
 from .icons import icon
-from .inspector import FlowGuideDrawer, InspectorPanel, TemporalDrawer
 from .theme import c, display_font, fs, rgba
-from .widgets import (Badge, Card, ClickableRow, Divider, ElidedLabel, IconButton, InspectorSplitter, MetricCard, NewEntityButton,
-                      PANE_GUTTER, SectionHeader, SegmentedControl, LabeledPillToggle, page_margins, toolbar_row)
+from .widgets import (Badge, Card, ClickableRow, Divider, ElidedLabel, IconButton, MetricCard,
+                      NewEntityButton, PANE_GUTTER, SectionHeader, page_margins, toolbar_row)
 
 def _clear_layout(layout) -> None:  # type: ignore[no-untyped-def]
     while layout.count():
@@ -529,24 +527,14 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.service = service
         self.view: WorkspaceView | None = None
-        # Selection architecture: Manage and Flow share one selection in Linked
-        # mode (the default) and keep independent selections in Unlinked mode.
-        # Registry selection is always independent.
-        self.manage_ref: NodeRef | None = None
         self.flow_ref: NodeRef | None = None
-        self.linked_selection = True
-        self._syncing_selection = False
-        self._group_widgets: dict[str, QWidget] = {}
-        self._create_buttons: list[QPushButton] = []
-
-        # The Flow canvas is built first so the shared toolbar can own its
-        # Auto layout / Fit / Zoom controls instead of adding a second header
-        # row above the Flow splitter.
+        self._suggestion_refs: dict[str, NodeRef] = {}
         self.flow = FlowWorkspace(service, layout_store)
         self.flow.create_requested.connect(self.create_requested)
         self.flow.mutated.connect(self._flow_mutated)
         self.flow.toast_requested.connect(self.toast_requested)
         self.flow.selection_changed.connect(self._on_flow_selection)
+        self.flow.layout_mode_changed.connect(self.layout_mode_changed)
         root = QVBoxLayout(self)
         page_margins(root)
         root.setSpacing(12)
@@ -554,37 +542,48 @@ class DashboardPage(QWidget):
         self.toolbar, self.toolbar_layout = toolbar_row()
         self.toolbar_layout.setSpacing(0)
 
-        # Left toolbar zone: exact width of the left Tasks / Flow canvas frame
+        # Left toolbar zone: exact width of the Flow canvas frame
         self.left_toolbar = QWidget()
         left_tb_layout = QHBoxLayout(self.left_toolbar)
         left_tb_layout.setContentsMargins(0, 0, 0, 0)
         left_tb_layout.setSpacing(8)
-        self.tabs = SegmentedControl(["Manage", "Flow"])
-        self.tabs.setMinimumHeight(30)
-        self.tabs.setFixedWidth(168)
-        self.tabs.changed.connect(self._switch_tab)
-        left_tb_layout.addWidget(self.tabs)
-        left_tb_layout.addStretch(1)
-        self.canvas_title = ElidedLabel("Active Workspace")
+
+        # Right flank first so we know its exact width to match Find node…
+        self.left_right_flank = QWidget()
+        flank_layout = QHBoxLayout(self.left_right_flank)
+        flank_layout.setContentsMargins(0, 0, 0, 0)
+        flank_layout.setSpacing(0)
+        self.flow_tools = self._flow_tools()
+        flank_layout.addWidget(self.flow_tools)
+        tools_width = self.flow_tools.sizeHint().width()
+        self.left_right_flank.setFixedWidth(tools_width)
+
+        # Left flank: Find node… matches exact width of the canvas toolbar
+        self.left_flank = QWidget()
+        self.left_flank.setFixedWidth(tools_width)
+        left_flank_layout = QHBoxLayout(self.left_flank)
+        left_flank_layout.setContentsMargins(0, 0, 0, 0)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Find node…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedHeight(34)
+        self.search.addAction(icon("search", c("muted"), 15), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.textEdited.connect(self._refresh_completer)
+        left_flank_layout.addWidget(self.search)
+
+        # Center title: stays dead-center between two identical-width flanks
+        self.canvas_title = ElidedLabel("Dependency Canvas")
         self.canvas_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.canvas_title.setFont(display_font(18, QFont.Weight.DemiBold))
         self.canvas_title.setStyleSheet(
             f"color: {c('text')}; font-family: 'Segoe UI Variable Display'; "
             f"font-size: {fs(18)}px; font-weight: 650;"
         )
+
+        left_tb_layout.addWidget(self.left_flank)
+        left_tb_layout.addStretch(1)
         left_tb_layout.addWidget(self.canvas_title)
         left_tb_layout.addStretch(1)
-
-        # Right flank of left toolbar: fixed width matching tabs (168 px) so
-        # canvas_title stays dead-center over the left frame on both tabs.
-        self.left_right_flank = QWidget()
-        self.left_right_flank.setFixedWidth(222)
-        flank_layout = QHBoxLayout(self.left_right_flank)
-        flank_layout.setContentsMargins(0, 0, 0, 0)
-        flank_layout.setSpacing(0)
-        flank_layout.addStretch(1)
-        self.flow_tools = self._flow_tools()
-        flank_layout.addWidget(self.flow_tools)
         left_tb_layout.addWidget(self.left_right_flank)
         self.toolbar_layout.addWidget(self.left_toolbar, 1)
 
@@ -596,55 +595,98 @@ class DashboardPage(QWidget):
         # Right toolbar zone: sits directly above the InspectorPanel
         self.right_toolbar = QWidget()
         right_tb_layout = QHBoxLayout(self.right_toolbar)
-        right_tb_layout.setContentsMargins(0, 0, 0, 0)
+        right_tb_layout.setContentsMargins(18, 0, 18, 0)
         right_tb_layout.setSpacing(8)
         self.new_button = NewEntityButton()
         self.new_button.create_requested.connect(self.create_requested)
         right_tb_layout.addWidget(self.new_button)
         right_tb_layout.addStretch(1)
-        self.link_toggle = LabeledPillToggle("Link", "Unlink", checked=self.linked_selection)
-        self.link_toggle.setToolTip(
-            "Link: Manage and Flow share one Inspector selection\n"
-            "Unlink: Manage and Flow keep independent selections"
-        )
-        self.link_toggle.toggled.connect(self.set_linked_selection)
-        right_tb_layout.addWidget(self.link_toggle)
+
+        # TIMING button pinned to the right edge above the Inspector
+        self.timing_button = QPushButton("TIMING")
+        self.timing_button.setCheckable(True)
+        self.timing_button.setFixedHeight(34)
+        self.timing_button.setStyleSheet(f"QPushButton {{ padding: 0 14px; font-size: {fs(11)}px; font-weight: 700; letter-spacing: 0.6px; }}")
+        self.timing_button.setEnabled(False)
+        self.timing_button.setToolTip("Open TIMING drawer (Availability, Schedule, Recurrence, Deadline)")
+        self.timing_button.clicked.connect(self._toggle_timing)
+        right_tb_layout.addWidget(self.timing_button)
         self.toolbar_layout.addWidget(self.right_toolbar)
         root.addWidget(self.toolbar)
-        self.stack = QStackedWidget()
-        root.addWidget(self.stack, 1)
-        self.manage = self._build_manage()
-        self.stack.addWidget(self.manage)
-        self.stack.addWidget(self.flow)
-        self._wire_toolbar_splitters()
+        root.addWidget(self.flow, 1)
+        self.splitter = self.flow.splitter
+        self.splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
+        self.flow.inspector.timing_drawer_toggled.connect(self._on_timing_toggled)
+        self.flow.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
+
+        # Autocomplete popup for Find node…
+        self.completer = QCompleter(self)
+        self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.completer.setMaxVisibleItems(9)
+        self.completer.activated[str].connect(self._suggestion_activated)
+        self.search.setCompleter(self.completer)
+        self._style_popup()
         self._sync_toolbar()
-        self.flow_guide = FlowGuideDrawer(self.flow)
-        self.flow_guide.closed.connect(lambda: self.help_button.setChecked(False))
 
-    # ---------------------------------------------------------------- toolbar
-    def _flow_tools(self) -> QWidget:
-        holder = QWidget()
+    def _flow_tools(self) -> QFrame:
+        holder = QFrame()
+        holder.setObjectName("CanvasToolsBar")
+        holder.setFixedHeight(34)
+        holder.setStyleSheet(
+            f"#CanvasToolsBar {{ background: {c('input')}; "
+            f"border: 1px solid {c('border')}; border-radius: 9px; }}"
+        )
         layout = QHBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        self.align_button = IconButton("align_start", "Auto-layout: From start (click for To finish)", size=22)
+        layout.setContentsMargins(6, 0, 6, 0)
+        layout.setSpacing(4)
+        self.align_button = IconButton("align_start", "Auto-layout: From start (click for To finish)", size=20)
         self.align_button.clicked.connect(self._toggle_layout_mode)
-        self.layout_button = IconButton("layout", "Auto layout", size=22)
-        self.layout_button.clicked.connect(lambda: self.flow.auto_layout())
-        self.fit_button = IconButton("fit", "Fit to content", size=22)
-        self.fit_button.clicked.connect(lambda: self.flow.viewport.fit_content())
-        self.zoom_out_button = IconButton("zoom_out", "Zoom out", size=22)
-        self.zoom_out_button.clicked.connect(lambda: self.flow.viewport.zoom_out())
-        self.zoom_in_button = IconButton("zoom_in", "Zoom in", size=22)
-        self.zoom_in_button.clicked.connect(lambda: self.flow.viewport.zoom_in())
-        self.help_button = IconButton("help", "Dependency model & canvas gestures", size=22)
+        self.layout_button = IconButton("layout", "Auto layout", size=20)
+        self.layout_button.clicked.connect(self.flow.auto_layout)
+        self.fit_button = IconButton("fit", "Fit to content", size=20)
+        self.fit_button.clicked.connect(self.flow.viewport.fit_content)
+        self.zoom_out_button = IconButton("zoom_out", "Zoom out", size=20)
+        self.zoom_out_button.clicked.connect(self.flow.viewport.zoom_out)
+        self.zoom_in_button = IconButton("zoom_in", "Zoom in", size=20)
+        self.zoom_in_button.clicked.connect(self.flow.viewport.zoom_in)
+        self.help_button = IconButton("help", "Dependency model & canvas gestures", size=20)
         self.help_button.setCheckable(True)
-        self.help_button.clicked.connect(self._toggle_flow_guide)
-
-        for button in (self.align_button, self.layout_button, self.fit_button, self.zoom_out_button, self.zoom_in_button, self.help_button):
+        self.help_button.clicked.connect(self.flow._toggle_flow_guide)
+        for button in (self.align_button, self.layout_button, self.fit_button,
+                       self.zoom_out_button, self.zoom_in_button, self.help_button):
             layout.addWidget(button)
         return holder
 
+    def _style_popup(self) -> None:
+        popup = self.completer.popup()
+        popup.setStyleSheet(
+            f"QListView {{ background: {c('surface')}; color: {c('text')}; "
+            f"border: 1px solid {c('border_hi')}; border-radius: 9px; padding: 4px; "
+            f"font-size: {fs(12)}px; }}"
+            f"QListView::item {{ padding: 7px 10px; border-radius: 6px; }}"
+            f"QListView::item:selected {{ background: {c('selection')}; color: {c('text')}; }}"
+        )
+
+    # ----------------------------------------------------------------- timing
+    def _toggle_timing(self, checked: bool) -> None: self.flow.inspector._toggle_drawer(checked)
+
+    def _on_timing_toggled(self, is_open: bool) -> None:
+        self.timing_button.blockSignals(True)
+        self.timing_button.setChecked(bool(is_open))
+        self.timing_button.blockSignals(False)
+        self._sync_timing_button()
+
+    def _sync_timing_button(self) -> None:
+        can_open = self.flow.inspector.can_open_timing()
+        self.timing_button.setEnabled(can_open)
+        if not can_open:
+            self.timing_button.blockSignals(True)
+            self.timing_button.setChecked(False)
+            self.timing_button.blockSignals(False)
+
+    # ---------------------------------------------------------------- toolbar
     def set_layout_mode(self, mode: str, *, relayout: bool = False) -> None:
         normalized = "sink" if mode == "sink" else "source"
         self.flow.set_layout_mode(normalized, relayout=relayout)
@@ -660,407 +702,134 @@ class DashboardPage(QWidget):
         self.set_layout_mode(new_mode, relayout=True)
         self.layout_mode_changed.emit(new_mode)
 
-    def _active_splitter(self):  # type: ignore[no-untyped-def]
-        """Return the splitter beneath the visible tab once it has been built."""
-        flow_splitter = getattr(self.flow, "splitter", None)
-        if self.stack.currentIndex() == 1 and flow_splitter is not None: return flow_splitter
-        return getattr(self, "splitter", None)
-
     def _inspector_width(self) -> int:
-        """Current width of the Inspector pane so right_toolbar stays aligned."""
-        splitter = self._active_splitter()
-        if splitter is None: return 360
-        sizes = splitter.sizes()
+        sizes = self.splitter.sizes()
         if len(sizes) >= 2 and sizes[1] > 0: return int(sizes[1])
-        pane = splitter.pane_width() if hasattr(splitter, "pane_width") else None
+        pane = self.splitter.pane_width() if hasattr(self.splitter, "pane_width") else None
         return int(pane or 360)
 
     def _sync_toolbar_geometry(self) -> None:
-        """Match left_toolbar to the left pane and right_toolbar to the Inspector."""
-        if self._syncing_toolbar: return
-        if not hasattr(self, "right_toolbar") or not hasattr(self, "stack"): return
+        if self._syncing_toolbar or not hasattr(self, "right_toolbar"): return
         self._syncing_toolbar = True
         try:
-            splitter = self._active_splitter()
-            gutter = splitter.handleWidth() if splitter is not None else PANE_GUTTER
+            gutter = self.splitter.handleWidth()
             self.toolbar_gutter.setFixedWidth(max(0, gutter))
             self.right_toolbar.setFixedWidth(self._inspector_width())
+            tools_width = self.flow_tools.sizeHint().width()
+            self.left_right_flank.setFixedWidth(tools_width)
+            self.left_flank.setFixedWidth(tools_width)
         finally: self._syncing_toolbar = False
 
     def _sync_toolbar(self) -> None:
-        """Show the Flow canvas tools on Flow and title the shared toolbar row."""
-        is_flow = self.stack.currentIndex() == 1
-        self.canvas_title.setText("Dependency Canvas" if is_flow else "Active Workspace")
-        self.flow_tools.setVisible(is_flow)
+        self.canvas_title.setText("Dependency Canvas")
         self._sync_toolbar_geometry()
-        if not is_flow and hasattr(self, "flow_guide") and self.flow_guide.isVisible():
-            self.flow_guide.hide()
-            self.help_button.setChecked(False)
+        self._sync_timing_button()
 
-    def sync_toolbar(self) -> None:
-        """Re-sync the shared toolbar after a rebuild or Inspector resize."""
-        if not hasattr(self, "stack"): return
-        self._sync_toolbar()
+    def sync_toolbar(self) -> None: self._sync_toolbar()
 
-    def _wire_toolbar_splitters(self) -> None:
-        for splitter in (getattr(self, "splitter", None), self.flow.splitter):
-            if splitter is None: continue
-            splitter.splitterMoved.connect(lambda *_args: self._sync_toolbar_geometry())
+    # ------------------------------------------------------------ quick-jump
+    def _refresh_completer(self, _text: str = "") -> None:
+        if self.view is None:
+            self.completer.setModel(None)
+            return
+        entries: list[str] = []
+        self._suggestion_refs = {}
+        snapshot = self.view.snapshot
+        refs = (
+            [NodeRef(NodeKind.TASK, t.id) for t in snapshot.tasks.values() if task_in_dashboard(t)]
+            + [NodeRef(NodeKind.PROJECT, p.id) for p in snapshot.projects.values() if project_in_dashboard(p)]
+            + [NodeRef(NodeKind.CONDITION, cond.id) for cond in snapshot.conditions.values()]
+        )
+        for ref in sorted(refs, key=lambda item: snapshot.get_name(item).casefold()):
+            label = f"{ref.kind.label} · {snapshot.get_name(ref)}"
+            entries.append(label)
+            self._suggestion_refs[label] = ref
+        model = self.completer.model()
+        if not isinstance(model, QStringListModel):
+            model = QStringListModel(self)
+            self.completer.setModel(model)
+        model.setStringList(entries)
+
+    def _suggestion_activated(self, text: str) -> None:
+        ref = self._suggestion_refs.get(text)
+        if ref is None or self.view is None: return
+        if not self.flow.flush_notes(): return
+        self.select_flow(ref)
+        item = self.flow.scene.node_items.get(ref.key)
+        if item is not None: self.flow.viewport.centerOn(item)
+        self.search.clear()
 
     # ------------------------------------------------------------ flow state
     def capture_flow_state(self) -> dict | None:
-        """Snapshot the Flow canvas zoom and centre before a rebuild."""
         try: return self.flow.capture_view_state()
         except Exception: return None
 
     def restore_flow_state(self, state: dict | None) -> bool:
-        """Restore a snapshot captured by :meth:`capture_flow_state`."""
         if not state: return False
         return self.flow.restore_view_state(state)
 
-    def _position_manage_drawer(self) -> None:
-        if not hasattr(self, "manage_drawer") or not hasattr(self, "manage_inspector"): return
-        host = self.manage_drawer.parentWidget()
-        if host is None: return
-        self.manage_drawer.adjustSize()
-        insp_top_left = self.manage_inspector.mapTo(host, self.manage_inspector.rect().topLeft())
-        x = max(8, insp_top_left.x() - self.manage_drawer.width() - 8)
-        y = max(8, host.height() - self.manage_drawer.height() - 8)
-        self.manage_drawer.move(x, y)
-        if self.manage_drawer.isVisible(): self.manage_drawer.raise_()
-
-    def _toggle_flow_guide(self, checked: bool) -> None:
-        if checked:
-            self.flow_guide.adjustSize()
-            self._position_flow_guide()
-            self.flow_guide.show()
-            self.flow_guide.raise_()
-        else: self.flow_guide.hide()
-
-    def _position_flow_guide(self) -> None:
-        if not hasattr(self, "flow_guide") or not hasattr(self, "flow"): return
-        self.flow_guide.adjustSize()
-        canvas_shell = self.flow.canvas_shell
-        canvas_top_right = canvas_shell.mapTo(self.flow, canvas_shell.rect().topRight())
-        x = max(8, canvas_top_right.x() + 1 - self.flow_guide.width())
-        y = canvas_top_right.y()
-        self.flow_guide.move(x, y)
-        if self.flow_guide.isVisible(): self.flow_guide.raise_()
-
-    # ---------------------------------------------------------------- manage
-    def _build_manage(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        # The page-level toolbar above the stack already carries the create
-        # actions, so Manage starts directly with the splitter. Its left edge —
-        # and the Tasks/Projects cards inside it — align with the toolbar.
-        splitter = InspectorSplitter()
-        left_shell = QWidget()
-        left_layout = QVBoxLayout(left_shell)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        self.manage_scroll = QScrollArea()
-        self.manage_scroll.setWidgetResizable(True)
-        self.manage_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.manage_host = QWidget()
-        self.manage_content = QVBoxLayout(self.manage_host)
-        self.manage_content.setContentsMargins(0, 0, 8, 4)
-        self.manage_content.setSpacing(14)
-        self.manage_scroll.setWidget(self.manage_host)
-        left_layout.addWidget(self.manage_scroll, 1)
-        splitter.addWidget(left_shell)
-        self.manage_inspector = InspectorPanel(self.service)
-        self.manage_inspector.mutated.connect(self.mutated)
-        self.manage_inspector.toast_requested.connect(self.toast_requested)
-        splitter.addWidget(self.manage_inspector)
-        splitter.setSizes([820, 360])
-        splitter.setStretchFactor(0, 1)
-        layout.addWidget(splitter, 1)
-        self.splitter = splitter
-        self.manage_drawer = TemporalDrawer(self.service, page)
-        self.manage_inspector.attach_temporal_drawer(self.manage_drawer)
-        self.manage_inspector.temporal_drawer_toggled.connect(lambda _open: self._position_manage_drawer())
-        splitter.splitterMoved.connect(lambda *_args: self._position_manage_drawer())
-        return page
-
     def refresh(self, view: WorkspaceView) -> None:
         self.view = view
-        self._populate_manage()
         self.flow.refresh(view)
+        self._refresh_completer()
         self._reconcile_selections(view)
+        self._sync_timing_button()
 
     # ------------------------------------------------------------- selection
     @property
     def selected_ref(self) -> NodeRef | None:
-        """The Manage selection, kept as the Dashboard's canonical selection."""
-        return self.manage_ref
-
-    def _sync_link_toggle(self) -> None: self.link_toggle.setChecked(self.linked_selection, emit=False)
-
-    def set_linked_selection(self, linked: bool, *, adopt: bool = True) -> None:
-        """Switch between Linked and Unlinked selection without persisting it."""
-        self.linked_selection = bool(linked)
-        self._sync_link_toggle()
-        if self.linked_selection and adopt:
-            source = self.manage_ref if self.stack.currentIndex() == 0 else self.flow_ref
-            if source is None: source = self.manage_ref or self.flow_ref
-            if source is not None: self._apply_selection(source, manage=True, flow=True)
-
-    def _toggle_link(self) -> None: self.set_linked_selection(not self.linked_selection)
-
-    def _apply_selection(self, ref: NodeRef, *, manage: bool, flow: bool) -> None:
-        if self.view is None: return
-        self._syncing_selection = True
-        try:
-            if manage:
-                self.manage_ref = ref
-                self._populate_manage()
-                self.manage_inspector.set_ref(ref, self.view)
-            if flow:
-                self.flow_ref = ref
-                self.flow.apply_selection(ref)
-        finally: self._syncing_selection = False
-
-    def _clear_selection(self) -> None:
-        self._syncing_selection = True
-        try:
-            self.manage_ref = None
-            self.flow_ref = None
-            self.manage_inspector.set_ref(None, self.view)
-            self.flow.apply_selection(None)
-        finally: self._syncing_selection = False
+        return self.flow_ref
 
     def _on_flow_selection(self, ref) -> None:  # type: ignore[no-untyped-def]
-        """Mirror a Flow canvas selection into Manage when Linked."""
-        if self._syncing_selection or self.view is None: return
-        if not isinstance(ref, NodeRef): return
+        if self.view is None or not isinstance(ref, NodeRef): return
         if not self.view.snapshot.exists(ref): return
         self.flow_ref = ref
-        if self.linked_selection:
-            self.manage_ref = ref
-            self._populate_manage()
-            self.manage_inspector.set_ref(ref, self.view)
+        self._sync_timing_button()
 
     def _reconcile_selections(self, view: WorkspaceView) -> None:
-        """Drop selections whose entity left a workspace's eligible scope.
-
-        Linked mode is one shared selection, so a lifecycle transition that
-        removes the entity from the Dashboard clears both Inspectors. In Unlinked
-        mode each workspace is invalidated on its own.
-        """
-        snapshot = view.snapshot
-        in_dashboard = lambda ref: ref_in_dashboard(snapshot, ref)  # noqa: E731
-        if self.linked_selection:
-            ref = self.manage_ref or self.flow_ref
-            if ref is None:
-                if self.manage_inspector.ref is not None: self.manage_inspector.set_ref(None, view)
-                if self.flow.inspector.ref is not None: self.flow.inspector.set_ref(None, view)
-                return
-            if not in_dashboard(ref):
-                self._clear_selection()
-                return
-            self.manage_ref = ref
-            self.flow_ref = ref
-            self.manage_inspector.set_ref(ref, view)
-            self.flow.apply_selection(ref)
+        if self.flow_ref is None:
+            self.flow.inspector.set_ref(None, view)
+            self._sync_timing_button()
             return
-        # Unlinked: each surface keeps its own selection independently.
-        if self.manage_ref is None: self.manage_inspector.set_ref(None, view)
-        elif not in_dashboard(self.manage_ref):
-            self.manage_ref = None
-            self.manage_inspector.set_ref(None, view)
-        else: self.manage_inspector.set_ref(self.manage_ref, view)
-        if self.flow_ref is None: self.flow.inspector.set_ref(None, view)
-        elif not in_dashboard(self.flow_ref):
+        if not ref_in_dashboard(view.snapshot, self.flow_ref):
             self.flow_ref = None
             self.flow.apply_selection(None)
         else: self.flow.apply_selection(self.flow_ref)
-
-    def _populate_manage(self) -> None:
-        if self.view is None: return
-        _clear_layout(self.manage_content)
-        snapshot = self.view.snapshot
-        active_tasks = sorted(
-            (task for task in snapshot.tasks.values() if task_in_dashboard(task)),
-            key=lambda task: (task.name.casefold()),
-        )
-        projects = sorted(
-            (project for project in snapshot.projects.values() if project_in_dashboard(project)),
-            key=lambda item: item.name.casefold(),
-        )
-        conditions = sorted(snapshot.conditions.values(), key=lambda item: item.display_name.casefold())
-        self._group_widgets = {
-            "Tasks": self._group(
-                "Tasks",
-                f"{len(active_tasks)} active · completed and deferred records live in the Registry",
-                [
-                    self._record_row(NodeRef(NodeKind.TASK, task.id), task.name, "task", task.current_state.value, self._task_meta(task))
-                    for task in active_tasks
-                ],
-                empty="No active tasks.",
-            ),
-            "Projects": self._group(
-                "Projects",
-                f"{len(projects)} active or stalled · resolved and shelved records live in the Registry",
-                [
-                    self._record_row(
-                        NodeRef(NodeKind.PROJECT, project.id),
-                        project.name,
-                        "project",
-                        project.current_state.value,
-                        "Requirements Undefined"
-                        if project.resolution_conditions_unknown
-                        else f"{snapshot.dependency_count(NodeRef(NodeKind.PROJECT, project.id))} dependencies",
-                    )
-                    for project in projects
-                ],
-                empty="No active projects.",
-            ),
-            "Conditions": self._group(
-                "Conditions",
-                f"{len(conditions)} external facts · TRUE, FALSE, or UNKNOWN",
-                [
-                    self._record_row(
-                        NodeRef(NodeKind.CONDITION, condition.id),
-                        condition.display_name,
-                        "condition",
-                        self.view.evaluation.condition_value(condition.id),
-                        "External precondition"
-                        if condition.evaluation_state is not None
-                        else "Unknown / NULL",
-                    )
-                    for condition in conditions
-                ],
-                empty="No conditions.",
-            ),
-        }
-        for group in self._group_widgets.values(): self.manage_content.addWidget(group)
-        self.manage_content.addStretch(1)
-
-    @staticmethod
-    def _task_meta(task) -> str:  # type: ignore[no-untyped-def]
-        parts = [schedule_span(task)]
-        if task.has_custom_availability: parts.append(availability_summary(task.availability))
-        if task.deadline is not None: parts.append(f"Deadline · {deadline_span(task.deadline)}")
-        return " · ".join(parts)
-
-    def _group(self, title: str, subtitle: str, rows: list[QWidget], *, empty: str) -> QWidget:
-        frame = Card()
-        layout = QVBoxLayout(frame)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
-        layout.addWidget(SectionHeader(title, subtitle, None))
-        layout.addWidget(Divider())
-        if not rows:
-            label = QLabel(empty)
-            label.setProperty("role", "muted")
-            label.setContentsMargins(4, 10, 4, 10)
-            layout.addWidget(label)
-        for row in rows: layout.addWidget(row)
-        return frame
-
-    def _record_row(self, ref: NodeRef, name: str, icon_name: str, state, meta: str) -> QWidget:
-        row = ClickableRow()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(9, 8, 9, 8)
-        layout.setSpacing(9)
-        mark = QLabel()
-        mark.setPixmap(icon(icon_name, c(icon_name), 15).pixmap(15, 15))
-        mark.setFixedSize(26, 26)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setStyleSheet(f"background: {rgba(icon_name, 0.08)}; border-radius: 7px;")
-        layout.addWidget(mark)
-        text = QVBoxLayout()
-        text.setSpacing(0)
-        title = QLabel(truncate(name, 62))
-        title.setStyleSheet(
-            f"color: {c('text')}; font-size: {fs(12)}px; "
-            f"font-weight: {'700' if self.selected_ref == ref else '600'};"
-        )
-        text.addWidget(title)
-        sub = QLabel(meta)
-        sub.setStyleSheet(f"color: {c('faint')}; font-size: {fs(9)}px;")
-        text.addWidget(sub)
-        layout.addLayout(text, 1)
-        if ref.kind is NodeKind.CONDITION:
-            from ..logic import condition_truth_label
-            label = condition_truth_label(state)
-            tone = "true" if state is True else ("false" if state is False else "unknown")
-            layout.addWidget(Badge(label, tone))
-        else: layout.addWidget(Badge(str(state).upper(), str(state)))
-        if self.selected_ref == ref:
-            row.setStyleSheet(
-                f"ClickableRow {{ background: {rgba('accent', 0.10)}; "
-                f"border: 1px solid {rgba('accent', 0.30)}; border-radius: 9px; }}"
-            )
-        row.clicked.connect(lambda _=False, r=ref: self.select_manage(r))
-        return row
-
-    # ------------------------------------------------------------------- tabs
-    def _switch_tab(self, index: int) -> None:
-        self.manage_inspector.commit_note()
-        self.flow.flush_notes()
-        self.stack.setCurrentIndex(index)
-        self._sync_toolbar()
-        if index == 1: self.flow.maybe_startup_layout()
-
-    def show_manage(self) -> None:
-        self.tabs.select(0, emit=False)
-        self.stack.setCurrentIndex(0)
-        self._sync_toolbar()
+        self._sync_timing_button()
 
     def show_flow(self) -> None:
-        self.tabs.select(1, emit=False)
-        self.stack.setCurrentIndex(1)
         self._sync_toolbar()
         self.flow.maybe_startup_layout()
-
-    def focus_group(self, name: str) -> None:
-        """Scroll the Manage queue to a named group (Tasks/Projects/Conditions)."""
-        self.show_manage()
-        group = self._group_widgets.get(name)
-        if group is None: return
-        self.manage_scroll.ensureWidgetVisible(group, 0, 0)
-
-    def select_manage(self, ref: NodeRef) -> None:
-        if self.view is None: return
-        if not self.manage_inspector.commit_note(): return
-        if not self.view.snapshot.exists(ref):
-            self.toast_requested.emit("That record no longer exists.", "error")
-            return
-        self.manage_ref = ref
-        self.show_manage()
-        if self.linked_selection: self._apply_selection(ref, manage=True, flow=True)
-        else: self._apply_selection(ref, manage=True, flow=False)
 
     def select_flow(self, ref: NodeRef) -> bool:
         self.show_flow()
         if self.view is None or not self.view.snapshot.exists(ref): return False
         if not self.flow.apply_selection(ref): return False
         self.flow_ref = ref
-        if self.linked_selection: self._apply_selection(ref, manage=True, flow=False)
+        self._sync_timing_button()
         return True
+
+    def select_manage(self, ref: NodeRef) -> None:
+        if self.view is None: return
+        if not self.flow.flush_notes(): return
+        if not self.view.snapshot.exists(ref):
+            self.toast_requested.emit("That record no longer exists.", "error")
+            return
+        self.select_flow(ref)
 
     def _flow_mutated(self, message: str) -> None: self.mutated.emit(message)
 
-    def flush_notes(self) -> bool:
-        manage_ok = self.manage_inspector.commit_note()
-        flow_ok = self.flow.flush_notes()
-        return manage_ok and flow_ok
+    def flush_notes(self) -> bool: return self.flow.flush_notes()
 
-    def shutdown(self) -> None:
-        self.manage_inspector.commit_note(announce=False)
-        self.flow.shutdown()
+    def shutdown(self) -> None: self.flow.shutdown()
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         self._sync_toolbar()
         QTimer.singleShot(0, self._sync_toolbar_geometry)
-        QTimer.singleShot(0, self._position_manage_drawer)
+        self.flow.maybe_startup_layout()
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
         self._sync_toolbar_geometry()
-        self._position_manage_drawer()
-        self._position_flow_guide()
+    

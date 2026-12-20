@@ -13,11 +13,10 @@ from __future__ import annotations
 import ctypes, sys
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
-
 from .theme import APPEARANCE_OPTIONS, c, enable_native_title_bar, fs, normalise_appearance_value
 from .widgets import Divider, GreenCheckBox, SectionLabel
 
-LANDING_VIEWS = ("Overview", "Dashboard", "Flow", "Projects", "Tasks", "Calendar", "Assistant")
+LANDING_VIEWS = ("Overview", "Dashboard", "Calendar", "Assistant")
 
 # The Inspector stays interactively draggable between these bounds on every
 # workspace page; Settings offers the three named stops only.
@@ -25,7 +24,6 @@ INSPECTOR_WIDTH_PRESETS = (360, 390, 420)
 MIN_INSPECTOR_WIDTH = INSPECTOR_WIDTH_PRESETS[0]
 MAX_INSPECTOR_WIDTH = INSPECTOR_WIDTH_PRESETS[-1]
 INSPECTOR_WIDTH_OPTIONS = tuple((f"{width} px", width) for width in INSPECTOR_WIDTH_PRESETS)
-
 FONT_SIZE_OPTIONS: tuple[tuple[str, int], ...] = (("Default", 0), ("Large", 1), ("Extra Large", 2))
 FONT_SCALE_TO_CODE = {"standard": 0, "large": 1, "xlarge": 2}
 CODE_TO_FONT_SCALE = {0: "standard", 1: "large", 2: "xlarge"}
@@ -51,8 +49,7 @@ class _OptionColumn(QWidget):
         layout.addWidget(label)
 
     def mouseReleaseEvent(self, event):  # type: ignore[no-untyped-def]
-        if (event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint())):
-            self._box.setChecked(not self._box.isChecked())
+        if (event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint())): self._box.setChecked(not self._box.isChecked())
         super().mouseReleaseEvent(event)
 
 class SettingsDialog(QDialog):
@@ -69,8 +66,6 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("EFOS Settings")
         self.setModal(True)
-        # A fixed floor keeps all three option columns fully visible on
-        # platforms whose dialog size hint is not propagated immediately.
         self.setMinimumSize(560, 710)
         self.setMaximumWidth(720)
         self._appearance_value = normalise_appearance_value(theme_value)
@@ -198,14 +193,11 @@ class SettingsDialog(QDialog):
         copy.setWordWrap(True)
         copy.setMinimumWidth(0)
         layout.addWidget(copy)
-
         self.appearance_choices, self.appearance_boxes = self._choice_group(APPEARANCE_OPTIONS, self._appearance_value, self._on_appearance_selected)
         layout.addWidget(self.appearance_choices)
-
         layout.addWidget(Divider())
         layout.addWidget(SectionLabel("Inspector width"))
-        self.width_choices, self.width_boxes = self._choice_group(
-            INSPECTOR_WIDTH_OPTIONS, self._width_value, self._on_width_selected)
+        self.width_choices, self.width_boxes = self._choice_group(INSPECTOR_WIDTH_OPTIONS, self._width_value, self._on_width_selected)
         layout.addWidget(self.width_choices)
         width_hint = QLabel(
             "Drag the Inspector edge between 360 and 420 px at any time; "

@@ -1,4 +1,4 @@
-"""Headless UI mechanics tests: navigation, sorting, notes, assistant, calendar."""
+﻿"""Headless UI mechanics tests: navigation, sorting, notes, assistant, calendar."""
 from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from PyQt6.QtCore import QPoint, QTime, QTimer, Qt
@@ -81,40 +81,20 @@ def test_window_navigation_sidebar_and_status(service, qapp):
     # The top-right quick theme toggle is gone; only window controls remain.
     assert not hasattr(window.title_bar, "theme_button")
     assert len(window.title_bar.findChildren(QPushButton)) == 3
-    # The Manage Inspector starts level with the scrollable content, matching
-    # Flow and Registry rather than floating above the first content card.
-    manage_top = window.dashboard.manage_inspector.mapToGlobal(window.dashboard.manage_inspector.rect().topLeft()).y()
-    scroll_top = window.dashboard.manage_scroll.mapToGlobal(window.dashboard.manage_scroll.rect().topLeft()).y()
-    assert manage_top == scroll_top
-    # The duplicate large "Dashboard" heading is gone: Manage | Flow, the
-    # Flow-only canvas tools, and the create actions share one compact toolbar
-    # row as tall as Registry's and Assistant's.
     dashboard = window.dashboard
     assert not any(label.text() == "Dashboard" for label in dashboard.findChildren(QLabel))
     assert dashboard.toolbar.height() == max(TOOLBAR_HEIGHT, fs(TOOLBAR_HEIGHT))
-    assert dashboard.toolbar.isAncestorOf(dashboard.tabs)
+    assert dashboard.toolbar.isAncestorOf(dashboard.search)
+    assert dashboard.toolbar.isAncestorOf(dashboard.flow_tools)
     assert dashboard.toolbar.isAncestorOf(dashboard.new_button)
+    assert dashboard.toolbar.isAncestorOf(dashboard.timing_button)
     assert dashboard.new_button.text() == "New"
-    for button in dashboard.tabs.buttons:
-        assert button.parentWidget() is dashboard.tabs
-        assert dashboard.toolbar.isAncestorOf(button)
-    assert dashboard.tabs.current() == 0
-    # Flow-only canvas tools live on the same row and appear only on Flow.
-    assert dashboard.flow_tools.isHidden()
+    assert dashboard.timing_button.text() == "TIMING"
     dashboard.show_flow()
     qapp.processEvents()
-    assert dashboard.tabs.current() == 1
     assert not dashboard.flow_tools.isHidden()
-    dashboard.show_manage()
-    qapp.processEvents()
-    assert dashboard.flow_tools.isHidden()
-    # The toolbar and the Tasks/Projects cards below it share the page's left
-    # edge, so the buttons no longer float inside a wider heading block.
-    first_card = dashboard.manage_content.itemAt(0).widget()
-    assert first_card is not None
     assert dashboard.toolbar.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
-    assert first_card.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
-    assert dashboard.tabs.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
+    assert dashboard.search.mapTo(dashboard, QPoint(0, 0)).x() == PAGE_MARGIN
     # The status-bar version and SQL guard keep a visible gutter.
     guard = next(
         label
@@ -126,7 +106,7 @@ def test_window_navigation_sidebar_and_status(service, qapp):
     assert guard_left - version_right >= 10
     assert window.footer_version.width() >= window.footer_version.sizeHint().width()
     # The empty-state inspector has no stray horizontal or vertical track.
-    empty_scroll = window.dashboard.manage_inspector.scroll
+    empty_scroll = window.dashboard.flow.inspector.scroll
     assert empty_scroll.horizontalScrollBar().maximum() == 0
     assert empty_scroll.verticalScrollBar().maximum() == 0
     for index in range(5):
@@ -155,8 +135,7 @@ def test_suggested_focus_card_navigates_without_mutation(service, qapp):
     before = service.repo.get_task(task).current_state
     QTest.mouseClick(window.focus_card, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, window.focus_card.rect().center())
     qapp.processEvents()
-    assert window.dashboard.stack.currentIndex() == 0
-    assert window.dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, task)
+    assert window.dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, task)
     assert service.repo.get_task(task).current_state == before
     window.close()
     qapp.processEvents()
@@ -322,7 +301,7 @@ def test_inspector_dependency_rows_use_available_width(service, qapp):
     window._settings_width_changed(420)
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     dep_labels = [
         label for label in inspector.findChildren(QLabel)
         if "Obtain complete service" in label.text()
@@ -338,7 +317,7 @@ def test_notes_blur_save_and_context_intercept(service, qapp):
     window = _window(service, qapp, "notes.json")
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, task))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     assert inspector._note_edit is not None
     inspector._note_edit.setFocus()
     inspector._note_edit.setPlainText("First saved note")
@@ -353,7 +332,7 @@ def test_notes_blur_save_and_context_intercept(service, qapp):
     window.set_page(1)
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, task))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     inspector._note_edit.setPlainText("")
     inspector.commit_note()
     assert service.get_note(NodeRef(NodeKind.TASK, task)) == "First saved note"
@@ -377,7 +356,7 @@ def test_completed_task_hidden_from_operational_views(service, qapp):
     service.complete_task(task)
     window.refresh_all()
     qapp.processEvents()
-    assert window.dashboard.manage_inspector.ref is None
+    assert window.dashboard.flow.inspector.ref is None
     # Flow canvas drops the node.
     key = NodeRef(NodeKind.TASK, task).key
     assert key not in window.dashboard.flow.scene.node_items
@@ -460,7 +439,6 @@ def test_appearance_choices_are_dark_graphite_slate_and_persist(service, qapp):
     assert not hasattr(window.title_bar, "theme_button")
     window.change_theme_value(0)
     qapp.processEvents()
-    assert window.dashboard.stack.currentIndex() == 1
     assert current_theme_value() == 0
     assert load_ui_state().get("theme_value") == 0
     assert load_ui_state().get("theme") == preset_name(0) == "dark"
@@ -503,7 +481,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     window = _window(service, qapp, "undefined_project.json")
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     labels = _labels(inspector)
 
     assert any(text.lower().startswith("requirements undefined") for text in labels)
@@ -538,7 +516,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     window.refresh_all()
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, short))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     assert inspector.scroll.horizontalScrollBar().maximum() == 0
     assert inspector.host.width() <= inspector.scroll.viewport().width() + 1
 
@@ -555,7 +533,7 @@ def test_project_inspector_undefined_requirements_are_consistent(service, qapp):
     window._settings_width_changed(420)
     window.dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     dep_labels = [
         label for label in inspector.findChildren(QLabel)
         if "Obtain complete service" in label.text()
@@ -583,7 +561,6 @@ def test_settings_persist_landing_view_width_and_flow_auto_layout(service, qapp)
     reopened = _window(service, qapp, "settings_reopened.json")
     qapp.processEvents()
     assert reopened.stack.currentIndex() == 1
-    assert reopened.dashboard.stack.currentIndex() == 1
     assert reopened._landing_view == "Flow"
     assert reopened._flow_auto_layout is False
     assert reopened._inspector_width == 400
@@ -609,15 +586,13 @@ def test_settings_persist_landing_view_width_and_flow_auto_layout(service, qapp)
 def test_landing_view_options_route_to_the_right_surface(service, qapp):
     service.create_project("Landing project")
     window = _window(service, qapp, "landing.json")
-    assert LANDING_VIEWS == ("Overview", "Dashboard", "Flow", "Projects", "Tasks", "Calendar", "Assistant")
+    assert LANDING_VIEWS == ("Overview", "Dashboard", "Calendar", "Assistant")
     for target, page in (("Overview", 0), ("Calendar", 4), ("Assistant", 3), ("Flow", 1), ("Projects", 1), ("Tasks", 1), ("Dashboard", 1)):
         window._landing_view = target
         window._apply_landing_view()
         qapp.processEvents()
         assert window.stack.currentIndex() == page, target
         if target == "Overview": assert window.stack.currentWidget() is window.overview
-        if target == "Flow": assert window.dashboard.stack.currentIndex() == 1
-        if target in ("Projects", "Tasks", "Dashboard"): assert window.dashboard.stack.currentIndex() == 0
     window.close()
     qapp.processEvents()
 
@@ -799,7 +774,7 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     window = _window(service, qapp, "availability.json")
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, task))
     qapp.processEvents()
-    inspector = window.dashboard.manage_inspector
+    inspector = window.dashboard.flow.inspector
     labels = _labels(inspector)
     for field in ("Availability", "Schedule", "Created"): assert field in labels
     assert "Previous" not in labels
@@ -812,7 +787,7 @@ def test_availability_dialog_and_status_are_presented_separately(service, qapp):
     window.refresh_all()
     window.dashboard.select_manage(NodeRef(NodeKind.TASK, blocked))
     qapp.processEvents()
-    labels = _labels(window.dashboard.manage_inspector)
+    labels = _labels(window.dashboard.flow.inspector)
     assert "BLOCKED" in labels
     assert not any("Scheduled window" in text for text in labels)
     window.close()
@@ -837,10 +812,6 @@ def test_unified_two_pane_geometry_across_workspace_views(service, qapp):
 
     measured: list[tuple[str, object]] = []
     window.set_page(1)
-    window.dashboard.show_manage()
-    qapp.processEvents()
-    assert window.dashboard.splitter.handleWidth() == PANE_GUTTER
-    measured.append(("Manage", window.dashboard.splitter))
     window.dashboard.show_flow()
     qapp.processEvents()
     assert window.dashboard.flow.splitter.handleWidth() == PANE_GUTTER
@@ -1164,11 +1135,11 @@ def test_dashboard_toolbar_is_pinned_to_the_left_workspace_column(service, qapp)
     window = _window(service, qapp, "toolbar_alignment.json")
     window.set_page(1)
     dashboard = window.dashboard
-    dashboard.show_manage()
+    dashboard.show_flow()
     qapp.processEvents()
 
     def column_span() -> tuple[int, int]:
-        splitter = dashboard._active_splitter()
+        splitter = dashboard.splitter
         left = dashboard.toolbar.mapTo(dashboard, QPoint(0, 0)).x()
         return left, left + splitter.sizes()[0]
 
@@ -1180,21 +1151,10 @@ def test_dashboard_toolbar_is_pinned_to_the_left_workspace_column(service, qapp)
         title = dashboard.canvas_title
         return title.mapTo(dashboard, QPoint(title.width() // 2, 0)).x()
 
-    column_left, column_right = column_span()
-    content_left, content_right = content_span()
-    # The right toolbar zone matches the Inspector pane width across the gutter.
     assert dashboard.toolbar_gutter.width() == PANE_GUTTER
     assert dashboard.right_toolbar.width() == dashboard.splitter.sizes()[1]
-    assert content_left == column_left
-    assert abs(content_right - column_right) <= 2
-    assert dashboard.tabs.mapTo(dashboard, QPoint(0, 0)).x() == column_left
-    assert dashboard.canvas_title.text() == "Active Workspace"
-    centre = title_centre()
-    assert column_left + (column_right - column_left) * 0.2 <= centre <= (column_left + (column_right - column_left) * 0.8)
-    title_left = dashboard.canvas_title.mapTo(dashboard, QPoint(0, 0)).x()
-    title_right = title_left + dashboard.canvas_title.width()
-    tabs_right = dashboard.tabs.mapTo(dashboard, QPoint(dashboard.tabs.width(), 0)).x()
-    assert title_left >= tabs_right
+    assert dashboard.search.mapTo(dashboard, QPoint(0, 0)).x() == column_span()[0]
+    assert abs(dashboard.search.width() - dashboard.flow_tools.width()) <= 2
 
     dashboard.show_flow()
     qapp.processEvents()
@@ -1253,7 +1213,6 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
     window._rebuild_interface(
         index=1,
         selected=None,
-        manage_tab=1,
         thread=None,
         calendar_mode="week",
         calendar_anchor=window.calendar.anchor,
@@ -1264,8 +1223,6 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
     qapp.processEvents()
     dashboard = window.dashboard
     viewport = dashboard.flow.viewport
-    assert dashboard.stack.currentIndex() == 1
-    assert dashboard.tabs.current() == 1
     assert not dashboard.flow_tools.isHidden()
     assert dashboard.canvas_title.text() == "Dependency Canvas"
     # The create actions and canvas tools still share the aligned toolbar row.
@@ -1286,7 +1243,6 @@ def test_flow_zoom_and_toolbar_survive_interface_rebuilds(service, qapp):
         QTest.qWait(140)
         qapp.processEvents()
         dashboard = window.dashboard
-        assert dashboard.stack.currentIndex() == 1, kind
         assert not dashboard.flow_tools.isHidden(), kind
         assert abs(dashboard.flow.viewport.transform().m11() - before) < 0.03, kind
 
@@ -1452,50 +1408,6 @@ def _recurring_task(service, name: str) -> str:
     )
     return task
 
-def test_linked_and_unlinked_inspector_selection(service, qapp):
-    first = service.create_task("Selection alpha")
-    second = service.create_task("Selection beta")
-    window = _window(service, qapp, "linked_selection.json")
-    dashboard = window.dashboard
-    assert dashboard.linked_selection is True
-    assert dashboard.link_toggle.isChecked() is True
-
-    dashboard.select_manage(NodeRef(NodeKind.TASK, first))
-    qapp.processEvents()
-    assert dashboard.stack.currentIndex() == 0
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, first)
-    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, first)
-    selected = dashboard.flow.scene.selectedItems()
-    assert selected and selected[0].ref == NodeRef(NodeKind.TASK, first)
-
-    dashboard.flow.scene.select_ref(NodeRef(NodeKind.TASK, second))
-    qapp.processEvents()
-    assert dashboard.stack.currentIndex() == 0
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, second)
-    assert dashboard.flow_ref == NodeRef(NodeKind.TASK, second)
-
-    dashboard.link_toggle.setChecked(not dashboard.link_toggle.isChecked(), emit=True)
-    qapp.processEvents()
-    assert dashboard.linked_selection is False
-    assert dashboard.link_toggle.isChecked() is False
-    dashboard.select_manage(NodeRef(NodeKind.TASK, first))
-    qapp.processEvents()
-    dashboard.show_flow()
-    qapp.processEvents()
-    dashboard.flow.select_ref(NodeRef(NodeKind.TASK, second))
-    qapp.processEvents()
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, first)
-    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, second)
-
-    dashboard.link_toggle.setChecked(not dashboard.link_toggle.isChecked(), emit=True)
-    qapp.processEvents()
-    assert dashboard.linked_selection is True
-    assert dashboard.link_toggle.isChecked() is True
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, second)
-    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, second)
-    window.close()
-    qapp.processEvents()
-
 def test_registry_selection_is_independent_and_invalidates(service, qapp):
     done = service.create_task("Done record")
     service.complete_task(done)
@@ -1511,7 +1423,7 @@ def test_registry_selection_is_independent_and_invalidates(service, qapp):
     registry._select_ref(NodeRef(NodeKind.TASK, done))
     qapp.processEvents()
     assert registry.inspector.ref == NodeRef(NodeKind.TASK, done)
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, live)
+    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, live)
     assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, live)
 
     service.reopen_task(done)
@@ -1519,7 +1431,7 @@ def test_registry_selection_is_independent_and_invalidates(service, qapp):
     qapp.processEvents()
     assert registry._selected_ref is None
     assert registry.inspector.ref is None
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, live)
+    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, live)
     window.close()
     qapp.processEvents()
 
@@ -1534,18 +1446,18 @@ def test_dashboard_selection_invalidates_when_entity_leaves_scope(service, qapp)
     service.complete_task(task)
     window.refresh_all()
     qapp.processEvents()
-    assert dashboard.manage_ref is None and dashboard.flow_ref is None
-    assert dashboard.manage_inspector.ref is None
+    assert dashboard.flow_ref is None
+    assert dashboard.flow.inspector.ref is None
     assert dashboard.flow.inspector.ref is None
     assert NodeRef(NodeKind.TASK, task).key not in dashboard.flow.scene.node_items
 
     dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
-    assert dashboard.manage_inspector.ref == NodeRef(NodeKind.PROJECT, project)
+    assert dashboard.flow.inspector.ref == NodeRef(NodeKind.PROJECT, project)
     service.shelve_project(project)
     window.refresh_all()
     qapp.processEvents()
-    assert dashboard.manage_inspector.ref is None
+    assert dashboard.flow.inspector.ref is None
     assert NodeRef(NodeKind.PROJECT, project).key not in dashboard.flow.scene.node_items
 
     window.set_page(2)
@@ -1588,14 +1500,9 @@ def test_workspace_membership_is_state_based(service, qapp):
     window = _window(service, qapp, "membership.json")
     dashboard = window.dashboard
     qapp.processEvents()
-    task_labels = set(_labels(dashboard._group_widgets["Tasks"]))
-    project_labels = set(_labels(dashboard._group_widgets["Projects"]))
-    condition_labels = set(_labels(dashboard._group_widgets["Conditions"]))
-    assert {"Ready member", "Blocked member"} <= task_labels
-    assert not {"Completed member", "Deferred member"} & task_labels
-    assert {"Active member", "Stalled member"} <= project_labels
-    assert not {"Resolved member", "Shelved member"} & project_labels
-    assert "Visible condition" in condition_labels
+    canvas_titles = {dashboard.view.snapshot.get_name(item.ref) for item in dashboard.flow.scene.node_items.values()}
+    assert {"Ready member", "Blocked member", "Active member", "Stalled member", "Visible condition"} <= canvas_titles
+    assert not {"Completed member", "Deferred member", "Resolved member", "Shelved member"} & canvas_titles
 
     window.set_page(2)
     qapp.processEvents()
@@ -1612,9 +1519,11 @@ def test_workspace_membership_is_state_based(service, qapp):
     window.close()
     qapp.processEvents()
 
-def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
+def test_timing_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     day = date.today() + timedelta(days=2)
     task = service.create_task("Deadline task")
+    start = datetime.combine(day, time(9, 0))
+    service.save_task_schedule(task, start, start + timedelta(hours=1))
     service.save_task_deadline(task, Deadline(day, time(14, 30)))
     plain = _recurring_task(service, "Recurring task")
     service.save_task_deadline(plain, Deadline(day, time(16, 0)))
@@ -1625,14 +1534,14 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     dashboard = window.dashboard
     dashboard.select_manage(NodeRef(NodeKind.TASK, task))
     qapp.processEvents()
-    inspector = dashboard.manage_inspector
+    inspector = dashboard.flow.inspector
     labels = _labels(inspector)
     assert "Deadline" in labels
     assert any("14:30" in text for text in labels)
-    assert inspector.drawer_bar.isVisible()
-    inspector.drawer_button.click()
+    assert dashboard.timing_button.isEnabled()
+    dashboard.timing_button.click()
     qapp.processEvents()
-    drawer = dashboard.manage_drawer
+    drawer = dashboard.flow.timing_drawer
     assert drawer.isVisible()
     assert "DEADLINE" in _labels(drawer)
     assert any("14:30" in text for text in _labels(drawer))
@@ -1646,7 +1555,7 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     assert recurrence_button.isEnabled() is True
     dashboard.select_manage(NodeRef(NodeKind.PROJECT, project))
     qapp.processEvents()
-    assert "Deadline" in _labels(dashboard.manage_inspector)
+    assert "Deadline" in _labels(dashboard.flow.inspector)
     drawer_labels = _labels(drawer)
     assert "DEADLINE" in drawer_labels
     assert "SCHEDULE" not in drawer_labels
@@ -1654,7 +1563,7 @@ def test_temporal_drawer_offers_deadline_for_tasks_and_projects(service, qapp):
     assert "RECURRENCE" not in drawer_labels
     dashboard.select_manage(NodeRef(NodeKind.TASK, plain))
     qapp.processEvents()
-    labels = _labels(dashboard.manage_inspector)
+    labels = _labels(dashboard.flow.inspector)
     assert "Deadline" in labels
     assert any("16:00" in text for text in labels)
     assert "DEADLINE" in _labels(drawer)
@@ -1734,8 +1643,7 @@ def test_deadline_calendar_rendering_and_double_click_navigation(service, qapp):
     QTest.mouseDClick(task_chip, Qt.MouseButton.LeftButton)
     qapp.processEvents()
     assert window.stack.currentIndex() == 1
-    assert window.dashboard.stack.currentIndex() == 0
-    assert window.dashboard.manage_inspector.ref == NodeRef(NodeKind.TASK, task)
+    assert window.dashboard.flow.inspector.ref == NodeRef(NodeKind.TASK, task)
 
     # A Project Deadline follows the existing Project navigation path.
     window.set_page(4)
@@ -1748,6 +1656,12 @@ def test_deadline_calendar_rendering_and_double_click_navigation(service, qapp):
     QTest.mouseDClick(chips[0], Qt.MouseButton.LeftButton)
     qapp.processEvents()
     assert window.stack.currentIndex() == 1
-    assert window.dashboard.manage_inspector.ref == NodeRef(NodeKind.PROJECT, project)
+    assert window.dashboard.flow.inspector.ref == NodeRef(NodeKind.PROJECT, project)
     window.close()
     qapp.processEvents()
+
+
+
+
+
+

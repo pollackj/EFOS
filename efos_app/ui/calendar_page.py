@@ -3,9 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                             QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
-
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                             QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 from ..errors import EFOSError
 from ..formatting import fmt_datetime, month_grid, month_label, week_bounds, month_bounds, day_bounds, hour_label
 from ..models import CalendarItem, SyncState
@@ -192,11 +191,7 @@ class DayView(QWidget):
         label.setProperty("role", "sectionTitle")
         self.allday_layout.addWidget(label)
         self.allday_layout.addStretch(1)
-        around = [
-            item
-            for item in items
-            if item.all_day and item.start.date() <= day.date() < item.end.date()
-        ]
+        around = [item for item in items if item.all_day and item.start.date() <= day.date() < item.end.date()]
         if not around:
             empty = QLabel("No all-day events")
             empty.setStyleSheet(f"color: {c('faint')}; font-size: {fs(10)}px;")
@@ -240,11 +235,7 @@ class WeekAllDayCanvas(_ItemCanvas):
 
     def set_items(self, week_start: datetime, items: list[CalendarItem]) -> None:
         self.week_start = week_start
-        self.items = [
-            item
-            for item in items
-            if item.all_day or (item.end.date() - item.start.date()).days >= 1
-        ]
+        self.items = [item for item in items if item.all_day or (item.end.date() - item.start.date()).days >= 1]
         rows = self._rows()
         self.setFixedHeight(max(34, 8 + rows * 22))
         self.update()
@@ -302,12 +293,7 @@ class WeekCanvas(_ItemCanvas):
 
     def set_items(self, week_start: datetime, items: list[CalendarItem]) -> None:
         self.week_start = week_start
-        self.items = [
-            item
-            for item in items
-            if not item.all_day
-            and (item.end.date() - item.start.date()).days < 1
-        ]
+        self.items = [item for item in items if not item.all_day and (item.end.date() - item.start.date()).days < 1]
         self.update()
 
     def paintEvent(self, event):  # type: ignore[no-untyped-def]
@@ -342,11 +328,7 @@ class WeekCanvas(_ItemCanvas):
         painter.drawLine(GUTTER, grid_bottom, width, grid_bottom)
         for day_index in range(7):
             day = (self.week_start + timedelta(days=day_index)).replace(hour=0, minute=0, second=0, microsecond=0)
-            day_items = [
-                item
-                for item in self.items
-                if item.start.date() == day.date()
-            ]
+            day_items = [item for item in self.items if item.start.date() == day.date()]
             layout_items = _overlap_layout(day_items)
             for item, column, columns in layout_items:
                 start = max(item.start, day)
@@ -460,11 +442,7 @@ class MonthCell(QFrame):
                 f"border-left: 2px solid {item_tone(item)}; padding: 1px 3px;"
             )
             target = item.target
-            row.setCursor(
-                Qt.CursorShape.PointingHandCursor
-                if target is not None
-                else Qt.CursorShape.ArrowCursor
-            )
+            row.setCursor(Qt.CursorShape.PointingHandCursor if target is not None else Qt.CursorShape.ArrowCursor)
             if target is not None:
                 row.mouseDoubleClickEvent = (  # type: ignore[method-assign]
                     lambda event, ref=target: self._activate(event, ref)
@@ -564,11 +542,7 @@ class ScheduleView(QWidget):
             self.content.addWidget(Divider())
             for item in groups[day]:
                 row = QFrame()
-                row.setCursor(
-                    Qt.CursorShape.PointingHandCursor
-                    if item.target is not None
-                    else Qt.CursorShape.ArrowCursor
-                )
+                row.setCursor(Qt.CursorShape.PointingHandCursor if item.target is not None else Qt.CursorShape.ArrowCursor)
                 row_layout = QHBoxLayout(row)
                 row_layout.setContentsMargins(4, 6, 4, 6)
                 row_layout.setSpacing(10)

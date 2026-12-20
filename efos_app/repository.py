@@ -14,7 +14,6 @@ from psycopg2.extras import Json
 from .db import Database
 from .errors import ConflictError, NotFoundError, ValidationError
 from .logic import GRACE_PERIOD, RETENTION_PERIOD, availability_summary, next_occurrence, normalize_availability_windows, occurrence_end
-
 from .models import (AvailabilityWindow, CalendarItem, ChatMessage, ChatThread, Condition, ConnectionStatus,
                      CustomQuery, Deadline, NodeKind, NodeRef, Project, ProjectState, RecurrenceFrequency,
                      RecurrenceSeries, SyncState, Task, TaskState, WorkspaceSnapshot)
@@ -84,36 +83,18 @@ _SERIES_COLUMNS = (
 
 def _series_from_row(row: Any) -> RecurrenceSeries:
     if not isinstance(row, dict): row = dict(zip(_SERIES_COLUMNS, row))
-    return RecurrenceSeries(
-        id=str(row["id"]),
-        template_name=row["template_name"],
-        frequency=RecurrenceFrequency(row["frequency"]),
-        interval=int(row["interval"]),
-        by_day=row["by_day"],
-        by_month_day=row["by_month_day"],
-        occurrence_count=row["occurrence_count"],
-        until_date=row["until_date"],
-        reset_hour=int(row["reset_hour"]),
-        reset_minute=int(row["reset_minute"]),
-        end_hour=int(row["end_hour"]),
-        end_minute=int(row["end_minute"]),
-        starts_on=row["starts_on"],
-        next_occurrence_at=row["next_occurrence_at"],
-        occurrences_created=int(row["occurrences_created"]),
-        current_task_id=str(row["current_task_id"]) if row["current_task_id"] else None,
-        completed_count=int(row["completed_count"]),
-        deferred_count=int(row["deferred_count"]),
-        active=bool(row["active"]),
-        template_note=row["template_note"] or "",
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        template_deadline_offset_days=(
-            int(row["template_deadline_offset_days"])
-            if row.get("template_deadline_offset_days") is not None
-            else None
-        ),
-        template_deadline_time=row.get("template_deadline_time"),
-    )
+    return RecurrenceSeries(id=str(row["id"]), template_name=row["template_name"], frequency=RecurrenceFrequency(row["frequency"]),
+                            interval=int(row["interval"]), by_day=row["by_day"], by_month_day=row["by_month_day"],
+                            occurrence_count=row["occurrence_count"], until_date=row["until_date"], reset_hour=int(row["reset_hour"]),
+                            reset_minute=int(row["reset_minute"]), end_hour=int(row["end_hour"]), end_minute=int(row["end_minute"]),
+                            starts_on=row["starts_on"], next_occurrence_at=row["next_occurrence_at"],
+                            occurrences_created=int(row["occurrences_created"]),
+                            current_task_id=str(row["current_task_id"]) if row["current_task_id"] else None,
+                            completed_count=int(row["completed_count"]), deferred_count=int(row["deferred_count"]),
+                            active=bool(row["active"]), template_note=row["template_note"] or "", created_at=row["created_at"],
+                            updated_at=row["updated_at"],
+                            template_deadline_offset_days=(int(row["template_deadline_offset_days"]) if row.get("template_deadline_offset_days") is not None else None),
+                            template_deadline_time=row.get("template_deadline_time"))
 
 def _deadline_from_row(row: Any) -> Deadline | None:
     """Read the optional Deadline columns without inventing a missing time."""
@@ -141,8 +122,7 @@ def _project_from_row(row: dict[str, Any]) -> Project:
                    created_at=row["created_at"], deadline=_deadline_from_row(row))
 
 def _condition_from_row(row: dict[str, Any]) -> Condition:
-    return Condition(id=str(row["id"]), display_name=row["display_name"],
-                     evaluation_state=row["evaluation_state"], created_at=row["created_at"])
+    return Condition(id=str(row["id"]), display_name=row["display_name"], evaluation_state=row["evaluation_state"], created_at=row["created_at"])
 
 def _insert_event(cur: Any, event_type: str, entity_type: str | None, entity_id: str | None,
                   summary: str, details: dict[str, Any] | None = None) -> None:
@@ -379,11 +359,7 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
     series = _series_from_row(row)
     if series.current_task_id != terminated_task_id: return None
     if not series.active: return None
-
-    limit_reached = (
-        series.occurrence_count is not None
-        and series.occurrences_created >= series.occurrence_count
-    )
+    limit_reached = (series.occurrence_count is not None and series.occurrences_created >= series.occurrence_count)
     candidate: datetime | None = None
     if not limit_reached:
         candidate = series.next_occurrence_at
@@ -394,8 +370,7 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
             duration = (base_row[1] - base_row[0]) if (base_row and base_row[0] and base_row[1]) else timedelta(hours=1)
             candidate = next_occurrence(series, max(now - GRACE_PERIOD - duration, base))
         else:
-            while candidate is not None and occurrence_end(series, candidate) + GRACE_PERIOD <= now:
-                candidate = next_occurrence(series, candidate)
+            while candidate is not None and occurrence_end(series, candidate) + GRACE_PERIOD <= now: candidate = next_occurrence(series, candidate)
     if candidate is None or (series.until_date is not None and candidate > series.until_date):
         _end_series(cur, series, "occurrence count reached" if limit_reached else "no further occurrence", now)
         return None
@@ -425,19 +400,13 @@ def _terminate_execution(cur: Any, *, task_id: str, name: str, previous_state: s
         "WHERE id = %s::uuid",
         (target.value, finalize_at, task_id),
     )
-    _insert_event(
-        cur,
-        "task.state_changed",
-        "task",
-        task_id,
-        f"{name}: {previous_state} → {target.value}",
+    _insert_event(cur, "task.state_changed", "task", task_id, f"{name}: {previous_state} → {target.value}",
         {"previous": str(previous_state), "current": target.value, "reason": reason, "retention_until": finalize_at.isoformat()},
     )
     if extra_event is not None:
         event_type, summary, details = extra_event
         _insert_event(cur, event_type, "task", task_id, summary, details)
     return _advance_series(cur, series_id, task_id, now)
-
 
 class Repository:
     def __init__(self, database: Database): self.db = database
@@ -459,9 +428,7 @@ class Repository:
             "SELECT task_id, weekday, start_minute, end_minute "
             "FROM public.task_availability_windows ORDER BY task_id, weekday, start_minute"
         ):
-            availability.setdefault(str(row["task_id"]), []).append(
-                AvailabilityWindow(int(row["weekday"]), int(row["start_minute"]), int(row["end_minute"]))
-            )
+            availability.setdefault(str(row["task_id"]), []).append(AvailabilityWindow(int(row["weekday"]), int(row["start_minute"]), int(row["end_minute"])))
         completed_times: dict[str, datetime] = {}
         for row in self.db.fetch_all(
             """
@@ -473,8 +440,7 @@ class Repository:
              GROUP BY entity_id
             """
         ):
-            if row["entity_id"] and row["completed_at"]:
-                completed_times[str(row["entity_id"])] = row["completed_at"]
+            if row["entity_id"] and row["completed_at"]: completed_times[str(row["entity_id"])] = row["completed_at"]
 
         for row in self.db.fetch_all("SELECT * FROM public.tasks ORDER BY created_at NULLS LAST, name"):
             tid = str(row["id"])
@@ -482,7 +448,6 @@ class Repository:
             done_at = completed_times.get(tid) if row["current_state"] == TaskState.COMPLETED.value else None
             task = _task_from_row(row, series, availability.get(tid, []), completed_at=done_at)
             snapshot.tasks[task.id] = task
-
         for row in self.db.fetch_all("SELECT * FROM public.projects ORDER BY created_at NULLS LAST, name"):
             project = _project_from_row(row)
             snapshot.projects[project.id] = project
@@ -520,10 +485,7 @@ class Repository:
             "ORDER BY weekday, start_minute",
             (task_id,),
         )
-        availability = [
-            AvailabilityWindow(int(item["weekday"]), int(item["start_minute"]), int(item["end_minute"]))
-            for item in availability_rows
-        ]
+        availability = [AvailabilityWindow(int(item["weekday"]), int(item["start_minute"]), int(item["end_minute"])) for item in availability_rows]
         completed_at: datetime | None = None
         if row["current_state"] == TaskState.COMPLETED.value:
             ev = self.db.fetch_one(
@@ -608,8 +570,7 @@ class Repository:
                         "VALUES (%s::uuid, %s::uuid)",
                         (entity_id, note_id),
                     )
-                _insert_event(cur, "note.saved", kind.value, entity_id,
-                              f"Note saved for {kind.value}", {"length": len(content)})
+                _insert_event(cur, "note.saved", kind.value, entity_id, f"Note saved for {kind.value}", {"length": len(content)})
                 if kind is NodeKind.TASK: _sync_current_template(cur, entity_id)
 
     def delete_note(self, kind: NodeKind, entity_id: str) -> None:
@@ -792,11 +753,7 @@ class Repository:
                         (series_id,),
                     )
                     cur.execute("DELETE FROM public.recurrence_series WHERE id = %s::uuid", (series_id,))
-                    _insert_event(
-                        cur,
-                        "recurrence.series_removed",
-                        "recurrence_series",
-                        str(series_id),
+                    _insert_event(cur, "recurrence.series_removed", "recurrence_series", str(series_id),
                         f"Recurrence Series removed: {name}",
                         {"series_id": str(series_id), "reason": "current execution deleted"},
                     )
@@ -823,8 +780,7 @@ class Repository:
                     (name,),
                 )
                 project_id = str(cur.fetchone()[0])
-                _insert_event(cur, "project.created", "project", project_id, f"Project created: {name}",
-                              {"name": name, "requirements_undefined": True})
+                _insert_event(cur, "project.created", "project", project_id, f"Project created: {name}", {"name": name, "requirements_undefined": True})
         return project_id
 
     def update_project(self, project_id: str, *, name: str) -> None:
@@ -959,8 +915,7 @@ class Repository:
                 cur.execute("SELECT note_id FROM public.condition_notes WHERE condition_id = %s::uuid", (condition_id,))
                 note_ids = [str(item[0]) for item in cur.fetchall()]
                 cur.execute("DELETE FROM public.condition_notes WHERE condition_id = %s::uuid", (condition_id,))
-                if note_ids:
-                    cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
+                if note_ids: cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
                 cur.execute("DELETE FROM public.conditions WHERE id = %s::uuid", (condition_id,))
                 _insert_event(cur, "condition.deleted", "condition", condition_id, f"Condition deleted: {name}", {"name": name, "note_ids": note_ids})
 
@@ -969,11 +924,7 @@ class Repository:
         if target_kind is NodeKind.CONDITION: raise ValidationError("Conditions cannot be dependency targets.")
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         condition_id = as_uuid(condition_id, "condition id")
-        table = (
-            "task_preconditions"
-            if target_kind is NodeKind.TASK
-            else "project_preconditions"
-        )
+        table = ("task_preconditions" if target_kind is NodeKind.TASK else "project_preconditions")
         key = "task_id" if target_kind is NodeKind.TASK else "project_id"
         with self.db.connection() as conn:
             with conn.cursor() as cur:
@@ -998,11 +949,7 @@ class Repository:
                         (target_id,),
                     )
                     target_name = (cur.fetchone() or ["entity"])[0]
-                    _insert_event(
-                        cur,
-                        "dependency.added",
-                        target_kind.value,
-                        target_id,
+                    _insert_event(cur, "dependency.added", target_kind.value, target_id,
                         f"Precondition attached: {condition_name} → {target_name}",
                         {"dependency_type": "precondition", "source": NodeRef(NodeKind.CONDITION, condition_id).key,
                          "target": NodeRef(target_kind, target_id).key},
@@ -1015,11 +962,7 @@ class Repository:
             raise ValidationError("Prerequisites connect Tasks and Projects only.")
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         source_id = as_uuid(source.id, f"source {source.kind.value} id")
-        table = (
-            "task_prerequisites"
-            if target_kind is NodeKind.TASK
-            else "project_prerequisites"
-        )
+        table = ("task_prerequisites" if target_kind is NodeKind.TASK else "project_prerequisites")
         key = "task_id" if target_kind is NodeKind.TASK else "project_id"
         source_task = source_id if source.kind is NodeKind.TASK else None
         source_project = source_id if source.kind is NodeKind.PROJECT else None
@@ -1053,11 +996,7 @@ class Repository:
                         (target_id,),
                     )
                     target_name = (cur.fetchone() or ["entity"])[0]
-                    _insert_event(
-                        cur,
-                        "dependency.added",
-                        target_kind.value,
-                        target_id,
+                    _insert_event(cur, "dependency.added", target_kind.value, target_id,
                         f"Prerequisite attached: {source_name} → {target_name}",
                         {"dependency_type": "prerequisite", "source": source.key, "target": NodeRef(target_kind, target_id).key},
                     )
@@ -1067,11 +1006,7 @@ class Repository:
     def remove_precondition(self, target_kind: NodeKind, target_id: str, condition_id: str) -> bool:
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         condition_id = as_uuid(condition_id, "condition id")
-        table = (
-            "task_preconditions"
-            if target_kind is NodeKind.TASK
-            else "project_preconditions"
-        )
+        table = ("task_preconditions" if target_kind is NodeKind.TASK else "project_preconditions")
         key = "task_id" if target_kind is NodeKind.TASK else "project_id"
         with self.db.connection() as conn:
             with conn.cursor() as cur:
@@ -1090,11 +1025,7 @@ class Repository:
                 )
                 removed = cur.rowcount > 0
                 if removed:
-                    _insert_event(
-                        cur,
-                        "dependency.removed",
-                        target_kind.value,
-                        target_id,
+                    _insert_event(cur, "dependency.removed", target_kind.value, target_id,
                         f"Precondition detached: {condition_name} → {target_name}",
                         {"dependency_type": "precondition", "source": NodeRef(NodeKind.CONDITION, condition_id).key,
                          "target": NodeRef(target_kind, target_id).key},
@@ -1105,11 +1036,7 @@ class Repository:
     def remove_prerequisite(self, target_kind: NodeKind, target_id: str, source: NodeRef) -> bool:
         target_id = as_uuid(target_id, f"{target_kind.value} id")
         source_id = as_uuid(source.id, f"source {source.kind.value} id")
-        table = (
-            "task_prerequisites"
-            if target_kind is NodeKind.TASK
-            else "project_prerequisites"
-        )
+        table = ("task_prerequisites" if target_kind is NodeKind.TASK else "project_prerequisites")
         key = "task_id" if target_kind is NodeKind.TASK else "project_id"
         source_task = source_id if source.kind is NodeKind.TASK else None
         source_project = source_id if source.kind is NodeKind.PROJECT else None
@@ -1138,11 +1065,7 @@ class Repository:
                 )
                 removed = cur.rowcount > 0
                 if removed:
-                    _insert_event(
-                        cur,
-                        "dependency.removed",
-                        target_kind.value,
-                        target_id,
+                    _insert_event(cur, "dependency.removed", target_kind.value, target_id,
                         f"Prerequisite detached: {source_name} → {target_name}",
                         {"dependency_type": "prerequisite", "source": source.key, "target": NodeRef(target_kind, target_id).key},
                     )
@@ -1205,11 +1128,7 @@ class Repository:
                     )
                     if not cur.rowcount: continue
                     removed += 1
-                    _insert_event(
-                        cur,
-                        "dependency.removed",
-                        "project",
-                        project_id,
+                    _insert_event(cur, "dependency.removed", "project", project_id,
                         f"Precondition detached: {condition_name} → {name}",
                         {
                             "dependency_type": "precondition",
@@ -1219,11 +1138,7 @@ class Repository:
                         },
                     )
                 for source_task_id, source_project_id, source_name in prerequisites:
-                    source = (
-                        NodeRef(NodeKind.TASK, str(source_task_id))
-                        if source_task_id
-                        else NodeRef(NodeKind.PROJECT, str(source_project_id))
-                    )
+                    source = (NodeRef(NodeKind.TASK, str(source_task_id)) if source_task_id else NodeRef(NodeKind.PROJECT, str(source_project_id)))
                     cur.execute(
                         """
                         DELETE FROM public.project_prerequisites
@@ -1235,48 +1150,21 @@ class Repository:
                     )
                     if not cur.rowcount: continue
                     removed += 1
-                    _insert_event(
-                        cur,
-                        "dependency.removed",
-                        "project",
-                        project_id,
+                    _insert_event(cur, "dependency.removed", "project", project_id,
                         f"Prerequisite detached: {source_name} → {name}",
                         {"dependency_type": "prerequisite", "source": source.key, "target": target, "reason": "placeholder restored"},
                     )
                 if removed:
-                    _insert_event(
-                        cur,
-                        "project.placeholder_restored",
-                        "project",
-                        project_id,
+                    _insert_event(cur, "project.placeholder_restored", "project", project_id,
                         f"Requirements cleared and placeholder restored: {name}",
-                        {
-                            "name": name,
-                            "preconditions_removed": len(preconditions),
-                            "prerequisites_removed": len(prerequisites),
-                            "dependencies_removed": removed,
-                        },
+                        {"name": name, "preconditions_removed": len(preconditions), "prerequisites_removed": len(prerequisites), "dependencies_removed": removed},
                     )
         return removed
 
     # -------------------------------------------------------------- recurrence
-    def save_rule(
-        self,
-        task_id: str,
-        *,
-        frequency: RecurrenceFrequency,
-        interval: int,
-        by_day: str | None,
-        by_month: int | None = None,
-        by_month_day: int | None,
-        occurrence_count: int | None,
-        until_date: datetime | None,
-        reset_hour: int,
-        reset_minute: int,
-        end_hour: int = 19,
-        end_minute: int = 0,
-        now: datetime | None = None,
-    ) -> str:
+    def save_rule(self, task_id: str, *, frequency: RecurrenceFrequency, interval: int, by_day: str | None, by_month: int | None = None,
+                  by_month_day: int | None, occurrence_count: int | None, until_date: datetime | None, reset_hour: int, reset_minute: int,
+                  end_hour: int = 19, end_minute: int = 0, now: datetime | None = None) -> str:
         """Create or update the Recurrence Series that governs ``task_id``.
 
         A new Series makes the Task its first execution and materializes the
@@ -1354,11 +1242,7 @@ class Repository:
                             "WHERE id = %s::uuid",
                             (start, end, task_id),
                         )
-                        anchor_date = (
-                            date(start.year, int(by_month), 1)
-                            if by_month is not None
-                            else start.date()
-                        )
+                        anchor_date = (date(start.year, int(by_month), 1) if by_month is not None else start.date())
                         cur.execute(
                             "UPDATE public.recurrence_series SET starts_on = %s "
                             "WHERE id = %s::uuid",
@@ -1374,11 +1258,7 @@ class Repository:
                         )
                         _refresh_next_occurrence(cur, series.id, now)
                     _sync_template_from_task(cur, task_id, series.id)
-                    _insert_event(
-                        cur,
-                        "task.recurrence_saved",
-                        "task",
-                        task_id,
+                    _insert_event(cur, "task.recurrence_saved", "task", task_id,
                         f"Recurrence rule saved: {task_name}",
                         {
                             "series_id": series.id,
@@ -1395,11 +1275,7 @@ class Repository:
                 else: scheduled_start = scheduled_start.replace(hour=int(reset_hour), minute=int(reset_minute), second=0, microsecond=0)
                 terminal = task_state in (TaskState.COMPLETED.value, TaskState.DEFERRED.value)
                 series_id = str(uuid4())
-                starts_on = (
-                    date(scheduled_start.year, int(by_month), 1)
-                    if by_month is not None
-                    else scheduled_start.date()
-                )
+                starts_on = (date(scheduled_start.year, int(by_month), 1) if by_month is not None else scheduled_start.date())
                 cur.execute(
                     """
                     INSERT INTO public.recurrence_series
@@ -1432,24 +1308,11 @@ class Repository:
                 _sync_template_from_task(cur, task_id, series_id)
                 _sync_deadline_template_from_task(cur, task_id, series_id)
                 _refresh_next_occurrence(cur, series_id, occurrence)
-                _insert_event(
-                    cur,
-                    "recurrence.series_created",
-                    "recurrence_series",
-                    series_id,
+                _insert_event(cur, "recurrence.series_created", "recurrence_series", series_id,
                     f"Recurrence Series created: {task_name}",
-                    {
-                        "task_id": task_id,
-                        "frequency": frequency.value,
-                        "interval": int(interval),
-                        "starts_on": starts_on.isoformat(),
-                    },
+                    {"task_id": task_id, "frequency": frequency.value, "interval": int(interval), "starts_on": starts_on.isoformat()},
                 )
-                _insert_event(
-                    cur,
-                    "task.recurrence_saved",
-                    "task",
-                    task_id,
+                _insert_event(cur, "task.recurrence_saved", "task", task_id,
                     f"Recurrence rule saved: {task_name}",
                     {
                         "series_id": series_id,
@@ -1492,32 +1355,16 @@ class Repository:
                     (series_id,),
                 )
                 cur.execute("DELETE FROM public.recurrence_series WHERE id = %s::uuid", (series_id,))
-                _insert_event(
-                    cur,
-                    "task.recurrence_removed",
-                    "task",
-                    task_id,
+                _insert_event(cur, "task.recurrence_removed", "task", task_id,
                     f"Recurrence rule removed: {row[0]}",
                     {"series_id": series_id},
                 )
-                _insert_event(
-                    cur,
-                    "recurrence.series_removed",
-                    "recurrence_series",
-                    series_id,
+                _insert_event(cur, "recurrence.series_removed", "recurrence_series", series_id,
                     f"Recurrence Series removed: {row[0]}",
                     {"series_id": series_id, "reason": "recurrence removed"},
                 )
 
-    def terminate_recurring_task(
-        self,
-        task_id: str,
-        target: TaskState,
-        *,
-        reason: str,
-        now: datetime | None = None,
-        automatic: bool = False,
-    ) -> str | None:
+    def terminate_recurring_task(self, task_id: str, target: TaskState, *, reason: str, now: datetime | None = None, automatic: bool = False) -> str | None:
         """Terminate the current execution and create its successor atomically."""
         task_id = as_uuid(task_id, "task id")
         now = _naive_local(now or datetime.now())
@@ -1537,8 +1384,7 @@ class Repository:
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The recurring task no longer exists.")
                 task_uuid, name, previous, scheduled_start, scheduled_end, series_id = row
-                if str(previous) in (TaskState.COMPLETED.value, TaskState.DEFERRED.value):
-                    return _advance_series(cur, str(series_id), task_id, now)
+                if str(previous) in (TaskState.COMPLETED.value, TaskState.DEFERRED.value): return _advance_series(cur, str(series_id), task_id, now)
                 extra = (
                     (
                         "recurrence.grace_expired",
@@ -1553,17 +1399,8 @@ class Repository:
                     if automatic
                     else None
                 )
-                return _terminate_execution(
-                    cur,
-                    task_id=task_id,
-                    name=name,
-                    previous_state=str(previous),
-                    target=target,
-                    reason=reason,
-                    now=now,
-                    series_id=str(series_id),
-                    extra_event=extra,
-                )
+                return _terminate_execution(cur, task_id=task_id, name=name, previous_state=str(previous), target=target,
+                                            reason=reason, now=now, series_id=str(series_id), extra_event=extra)
 
     def auto_defer_due(self, now: datetime | None = None) -> list[tuple[str, str, str]]:
         """Automatically defer current executions whose four-hour grace expired."""
@@ -1670,10 +1507,7 @@ class Repository:
                 )
                 for row in list(cur.fetchall()):
                     series = _series_from_row(row)
-                    limit_reached = (
-                        series.occurrence_count is not None
-                        and series.occurrences_created >= series.occurrence_count
-                    )
+                    limit_reached = (series.occurrence_count is not None and series.occurrences_created >= series.occurrence_count)
                     if limit_reached:
                         _end_series(cur, series, "occurrence count reached", now)
                         continue
@@ -1689,29 +1523,17 @@ class Repository:
                     floor = now - GRACE_PERIOD - window_duration
                     if latest is not None and latest > floor: floor = latest
                     candidate = series.next_occurrence_at
-                    if (
-                        candidate is None
-                        or candidate < floor
-                        or occurrence_end(series, candidate) + GRACE_PERIOD <= now
-                    ):
+                    if (candidate is None or candidate < floor or occurrence_end(series, candidate) + GRACE_PERIOD <= now):
                         # No applicable marker: take the first occurrence after
                         # the last execution (and outside an expired grace).
                         candidate = next_occurrence(series, floor)
 
-                    if candidate is None or (
-                        series.until_date is not None
-                        and candidate > series.until_date
-                    ):
+                    if candidate is None or (series.until_date is not None and candidate > series.until_date):
                         _end_series(cur, series, "no further occurrence", now)
                         continue
                     successor = _insert_execution(cur, series, candidate)
                     following = next_occurrence(series, candidate)
-                    if (
-                        following is not None
-                        and series.until_date is not None
-                        and following > series.until_date
-                    ):
-                        following = None
+                    if (following is not None and series.until_date is not None and following > series.until_date): following = None
                     cur.execute(
                         """
                         UPDATE public.recurrence_series
@@ -1757,8 +1579,7 @@ class Repository:
                     cur.execute("SELECT note_id FROM public.task_notes WHERE task_id = %s::uuid", (str(task_id),))
                     note_ids = [str(item[0]) for item in cur.fetchall()]
                     cur.execute("DELETE FROM public.task_notes WHERE task_id = %s::uuid", (str(task_id),))
-                    if note_ids:
-                        cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
+                    if note_ids: cur.execute("DELETE FROM public.notes WHERE id = ANY(%s::uuid[])", (note_ids,))
                     cur.execute("DELETE FROM public.tasks WHERE id = %s::uuid", (str(task_id),))
                     column = "completed_count" if outcome == TaskState.COMPLETED.value else "deferred_count"
                     cur.execute(
@@ -1778,16 +1599,10 @@ class Repository:
                         "task",
                         str(task_id),
                         f"Recurring execution finalized: {name} ({outcome})",
-                        {
-                            "series_id": str(series_id),
-                            "name": name,
-                            "outcome": outcome,
-                            "scheduled_start": scheduled.isoformat() if scheduled else None,
-                            "finalized_at": now.isoformat(),
-                            "note_ids": note_ids,
-                            "completed_count": int(completed_count),
-                            "deferred_count": int(deferred_count),
-                        },
+                        {"series_id": str(series_id), "name": name, "outcome": outcome,
+                         "scheduled_start": scheduled.isoformat() if scheduled else None,
+                         "finalized_at": now.isoformat(), "note_ids": note_ids,
+                         "completed_count": int(completed_count), "deferred_count": int(deferred_count)},
                     )
                     _insert_event(
                         cur,
@@ -1795,20 +1610,13 @@ class Repository:
                         "task",
                         str(task_id),
                         f"Task deleted: {name}",
-                        {
-                            "name": name,
-                            "note_ids": note_ids,
-                            "reason": "recurrence finalization",
-                            "series_id": str(series_id),
-                        },
+                        {"name": name, "note_ids": note_ids, "reason": "recurrence finalization", "series_id": str(series_id)},
                     )
                     results.append((str(task_id), name, f"finalized {outcome}"))
         return results
 
     @staticmethod
-    def _record_dependency_removal_events(
-        cur: Any, task_id: str, name: str, *, reason: str
-    ) -> None:
+    def _record_dependency_removal_events(cur: Any, task_id: str, name: str, *, reason: str) -> None:
         """Record the dependency trail removed by a finalized execution Task."""
         cur.execute(
             """
@@ -1888,28 +1696,17 @@ class Repository:
             (task_id,),
         )
         for source_task_id, source_project_id in list(cur.fetchall()):
-            source = (
-                NodeRef(NodeKind.TASK, str(source_task_id))
-                if source_task_id
-                else NodeRef(NodeKind.PROJECT, str(source_project_id))
-            )
+            source = (NodeRef(NodeKind.TASK, str(source_task_id)) if source_task_id else NodeRef(NodeKind.PROJECT, str(source_project_id)))
             _insert_event(
                 cur,
                 "dependency.removed",
                 "task",
                 task_id,
                 f"Prerequisite removed with finalized execution: {source.key} → {name}",
-                {
-                    "dependency_type": "prerequisite",
-                    "source": source.key,
-                    "target": NodeRef(NodeKind.TASK, task_id).key,
-                    "reason": reason,
-                },
+                {"dependency_type": "prerequisite", "source": source.key, "target": NodeRef(NodeKind.TASK, task_id).key, "reason": reason},
             )
 
-    def correct_deferred_execution(
-        self, task_id: str, *, now: datetime | None = None
-    ) -> None:
+    def correct_deferred_execution(self, task_id: str, *, now: datetime | None = None) -> None:
         """Correct a deferred recurring execution to completed inside retention.
 
         This is an outcome correction, not a reopening: it never creates another
@@ -1933,12 +1730,9 @@ class Repository:
                 row = cur.fetchone()
                 if not row: raise NotFoundError("The task no longer exists.")
                 name, state, finalize_at, series_id = row
-                if series_id is None:
-                    raise ValidationError("Only a recurring execution's recorded outcome can be corrected.")
-                if str(state) != TaskState.DEFERRED.value:
-                    raise ConflictError("Only a deferred recurring execution can be corrected to completed.")
-                if finalize_at is None or now >= finalize_at:
-                    raise ConflictError("The seven-day correction period for this execution has ended.")
+                if series_id is None: raise ValidationError("Only a recurring execution's recorded outcome can be corrected.")
+                if str(state) != TaskState.DEFERRED.value: raise ConflictError("Only a deferred recurring execution can be corrected to completed.")
+                if finalize_at is None or now >= finalize_at: raise ConflictError("The seven-day correction period for this execution has ended.")
                 cur.execute(
                     "UPDATE public.tasks "
                     "SET current_state = 'completed'::public.task_state "
@@ -1951,12 +1745,8 @@ class Repository:
                     "task",
                     task_id,
                     f"{name}: deferred → completed (outcome corrected)",
-                    {
-                        "previous": TaskState.DEFERRED.value,
-                        "current": TaskState.COMPLETED.value,
-                        "reason": "outcome corrected",
-                        "series_id": str(series_id),
-                    },
+                    {"previous": TaskState.DEFERRED.value, "current": TaskState.COMPLETED.value,
+                     "reason": "outcome corrected", "series_id": str(series_id)},
                 )
                 _insert_event(
                     cur,
@@ -1964,17 +1754,11 @@ class Repository:
                     "task",
                     task_id,
                     f"Recorded outcome corrected: {name}",
-                    {
-                        "series_id": str(series_id),
-                        "from": TaskState.DEFERRED.value,
-                        "to": TaskState.COMPLETED.value,
-                        "retention_until": finalize_at.isoformat(),
-                    },
+                    {"series_id": str(series_id), "from": TaskState.DEFERRED.value,
+                     "to": TaskState.COMPLETED.value, "retention_until": finalize_at.isoformat()},
                 )
 
-    def save_task_availability(
-        self, task_id: str, windows: Iterable[AvailabilityWindow]
-    ) -> None:
+    def save_task_availability(self, task_id: str, windows: Iterable[AvailabilityWindow]) -> None:
         """Atomically replace a Task's custom availability windows.
 
         An empty list restores the 24/7 default. Availability is deliberately
@@ -1995,29 +1779,14 @@ class Repository:
                             (task_id, weekday, start_minute, end_minute)
                         VALUES (%s::uuid, %s, %s, %s)
                         """,
-                        [
-                            (task_id, window.weekday, window.start_minute, window.end_minute)
-                            for window in normalized
-                        ],
+                        [(task_id, window.weekday, window.start_minute, window.end_minute) for window in normalized],
                     )
-                _insert_event(
-                    cur,
-                    "task.availability_changed",
-                    "task",
-                    task_id,
-                    (
-                        f"Availability set to 24/7: {row[0]}"
-                        if not normalized
-                        else f"Availability updated: {row[0]}"
-                    ),
+                _insert_event(cur, "task.availability_changed", "task", task_id,
+                    (f"Availability set to 24/7: {row[0]}" if not normalized else f"Availability updated: {row[0]}"),
                     {
                         "always_available": not normalized,
                         "windows": [
-                            {
-                                "weekday": window.weekday,
-                                "start_minute": window.start_minute,
-                                "end_minute": window.end_minute,
-                            }
+                            {"weekday": window.weekday, "start_minute": window.start_minute, "end_minute": window.end_minute}
                             for window in normalized
                         ],
                     },
@@ -2040,13 +1809,8 @@ class Repository:
             """
         )
         return [
-            ChatThread(
-                id=str(row["id"]),
-                title=row["title"],
-                created_at=row["created_at"],
-                updated_at=row["updated_at"],
-                message_count=int(row["message_count"]),
-            )
+            ChatThread(id=str(row["id"]), title=row["title"], created_at=row["created_at"],
+                       updated_at=row["updated_at"], message_count=int(row["message_count"]))
             for row in rows
         ]
 
@@ -2068,14 +1832,8 @@ class Repository:
                     count -= 1
                 cur.execute("INSERT INTO public.assistant_threads (title) VALUES (%s) RETURNING id", (title[:160],))
                 thread_id = str(cur.fetchone()[0])
-                _insert_event(
-                    cur,
-                    "assistant.thread_created",
-                    "assistant_thread",
-                    thread_id,
-                    "Assistant conversation created",
-                    {"dropped": dropped},
-                )
+                _insert_event(cur, "assistant.thread_created", "assistant_thread", thread_id,
+                              "Assistant conversation created", {"dropped": dropped})
         return thread_id
 
     def load_thread(self, thread_id: str) -> tuple[ChatThread, list[ChatMessage]]:
@@ -2087,32 +1845,14 @@ class Repository:
             "ORDER BY id ASC",
             (thread_id,),
         )
-        thread = ChatThread(
-            id=str(row["id"]),
-            title=row["title"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            message_count=len(messages),
-        )
+        thread = ChatThread(id=str(row["id"]), title=row["title"], created_at=row["created_at"], updated_at=row["updated_at"], message_count=len(messages))
         return thread, [
-            ChatMessage(
-                id=str(item["id"]),
-                thread_id=str(item["thread_id"]),
-                role=item["role"],
-                content=item["content"],
-                metadata=item["metadata"] or {},
-                created_at=item["created_at"],
-            )
+            ChatMessage(id=str(item["id"]), thread_id=str(item["thread_id"]), role=item["role"],
+                        content=item["content"], metadata=item["metadata"] or {}, created_at=item["created_at"])
             for item in messages
         ]
 
-    def append_message(
-        self,
-        thread_id: str,
-        role: str,
-        content: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> str:
+    def append_message(self, thread_id: str, role: str, content: str, metadata: dict[str, Any] | None = None) -> str:
         thread_id = as_uuid(thread_id, "thread id")
         if role not in ("user", "assistant", "system"): raise ValidationError("Invalid assistant message role.")
         with self.db.connection() as conn:
@@ -2169,13 +1909,8 @@ class Repository:
             "ORDER BY favorite DESC, sort_index ASC, created_at ASC"
         )
         return [
-            CustomQuery(
-                id=str(row["id"]),
-                label=row["label"],
-                prompt=row["prompt"],
-                favorite=bool(row["favorite"]),
-                sort_index=int(row["sort_index"]),
-            )
+            CustomQuery(id=str(row["id"]), label=row["label"], prompt=row["prompt"],
+                        favorite=bool(row["favorite"]), sort_index=int(row["sort_index"]))
             for row in rows
         ]
 
@@ -2193,14 +1928,7 @@ class Repository:
         assert result is not None
         return str(result["id"])
 
-    def update_custom_query(
-        self,
-        query_id: str,
-        *,
-        label: str,
-        prompt: str,
-        favorite: bool | None = None,
-    ) -> None:
+    def update_custom_query(self, query_id: str, *, label: str, prompt: str, favorite: bool | None = None) -> None:
         query_id = as_uuid(query_id, "query id")
         label = clean_name(label, label="Query label")[:80]
         prompt = (prompt or "").strip()
@@ -2274,33 +2002,17 @@ class Repository:
                 last_error = EXCLUDED.last_error,
                 last_sync_at = COALESCE(EXCLUDED.last_sync_at, public.calendar_accounts.last_sync_at)
             """,
-            (
-                account_id,
-                email,
-                calendar_id,
-                None if clear_sync_token else sync_token,
-                status,
-                error,
-                _naive_local(last_sync_at),
-                clear_sync_token,
-            ),
+            (account_id, email, calendar_id, None if clear_sync_token else sync_token, status, error, _naive_local(last_sync_at), clear_sync_token),
         )
 
     def calendar_sync_state(self) -> SyncState:
         row = self.calendar_account()
         if not row: return SyncState(status="never", connected=False)
         status = row["sync_status"] or "never"
-        return SyncState(
-            status=status,
-            last_sync_at=row["last_sync_at"],
-            message=row["last_error"] or "",
-            account_email=row["email"] or "",
-            connected=True,
-        )
+        return SyncState(status=status, last_sync_at=row["last_sync_at"], message=row["last_error"] or "",
+                         account_email=row["email"] or "", connected=True)
 
-    def upsert_calendar_events(
-        self, account_id: str, calendar_id: str, events: Iterable[dict[str, Any]]
-    ) -> int:
+    def upsert_calendar_events(self, account_id: str, calendar_id: str, events: Iterable[dict[str, Any]]) -> int:
         count = 0
         with self.db.connection() as conn:
             with conn.cursor() as cur:
@@ -2327,25 +2039,14 @@ class Repository:
                             status = EXCLUDED.status,
                             updated_at = CURRENT_TIMESTAMP
                         """,
-                        (
-                            event_id,
-                            account_id,
-                            calendar_id,
-                            event.get("summary") or "(untitled calendar event)",
-                            event.get("description") or "",
-                            event.get("location") or "",
-                            event["start_at"],
-                            event["end_at"],
-                            bool(event.get("all_day")),
-                            event.get("status") or "confirmed",
-                        ),
+                        (event_id, account_id, calendar_id, event.get("summary") or "(untitled calendar event)",
+                         event.get("description") or "", event.get("location") or "", event["start_at"],
+                         event["end_at"], bool(event.get("all_day")), event.get("status") or "confirmed"),
                     )
                     count += 1
         return count
 
-    def replace_calendar_events(
-        self, account_id: str, calendar_id: str, events: Iterable[dict[str, Any]]
-    ) -> int:
+    def replace_calendar_events(self, account_id: str, calendar_id: str, events: Iterable[dict[str, Any]]) -> int:
         """Atomically replace the local snapshot so a failed sync cannot wipe it."""
         count = 0
         with self.db.connection() as conn:
@@ -2361,25 +2062,14 @@ class Repository:
                              start_at, end_at, all_day, status, updated_at)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                         """,
-                        (
-                            event_id,
-                            account_id,
-                            calendar_id,
-                            event.get("summary") or "(untitled calendar event)",
-                            event.get("description") or "",
-                            event.get("location") or "",
-                            event["start_at"],
-                            event["end_at"],
-                            bool(event.get("all_day")),
-                            event.get("status") or "confirmed",
-                        ),
+                        (event_id, account_id, calendar_id, event.get("summary") or "(untitled calendar event)",
+                         event.get("description") or "", event.get("location") or "", event["start_at"],
+                         event["end_at"], bool(event.get("all_day")), event.get("status") or "confirmed"),
                     )
                     count += 1
         return count
 
-    def calendar_events_between(
-        self, start: datetime, end: datetime
-    ) -> list[CalendarItem]:
+    def calendar_events_between(self, start: datetime, end: datetime) -> list[CalendarItem]:
         rows = self.db.fetch_all(
             """
             SELECT * FROM public.calendar_events
@@ -2389,17 +2079,9 @@ class Repository:
             (_naive_local(end), _naive_local(start)),
         )
         return [
-            CalendarItem(
-                kind="external",
-                id=row["id"],
-                title=row["summary"] or "(untitled calendar event)",
-                start=row["start_at"],
-                end=row["end_at"],
-                all_day=bool(row["all_day"]),
-                state=row["status"] or "confirmed",
-                read_only=True,
-                detail=row["location"] or row["description"] or "",
-            )
+            CalendarItem(kind="external", id=row["id"], title=row["summary"] or "(untitled calendar event)",
+                         start=row["start_at"], end=row["end_at"], all_day=bool(row["all_day"]), state=row["status"] or "confirmed",
+                         read_only=True, detail=row["location"] or row["description"] or "")
             for row in rows
         ]
 
@@ -2439,19 +2121,10 @@ class Repository:
             is_task = row["kind"] == "task"
             target = NodeRef(NodeKind.TASK if is_task else NodeKind.PROJECT, str(row["id"]))
             items.append(
-                CalendarItem(
-                    kind="deadline",
-                    id=str(row["id"]),
-                    title=row["name"],
-                    start=start_at,
-                    end=start_at + timedelta(days=1),
-                    all_day=True,
-                    state=row["state"],
-                    read_only=False,
-                    detail="Task deadline" if is_task else "Project deadline",
-                    target=target,
-                    has_time=clock is not None,
-                )
+                CalendarItem(kind="deadline", id=str(row["id"]), title=row["name"], start=start_at,
+                             end=start_at + timedelta(days=1), all_day=True, state=row["state"], read_only=False,
+                             detail="Task deadline" if is_task else "Project deadline",
+                             target=target, has_time=clock is not None)
             )
         return items
 
@@ -2469,13 +2142,7 @@ class Repository:
         )
         return [_task_from_row(row) for row in rows]
 
-    def schedule_conflicts(
-        self,
-        start: datetime,
-        end: datetime,
-        *,
-        exclude_task_id: str | None = None,
-    ) -> list[Task]:
+    def schedule_conflicts(self, start: datetime, end: datetime, *, exclude_task_id: str | None = None) -> list[Task]:
         start, end = _schedule(start, end)
         assert start is not None and end is not None
         exclude = as_uuid(exclude_task_id, "task id") if exclude_task_id else None
@@ -2557,7 +2224,7 @@ class Repository:
             "  Task Status is derived automatically; Project eligibility is conjunctive\n"
             "  (AND) but resolution requires explicit user confirmation.\n"
             "  projects.resolution_conditions_unknown=true blocks resolution candidacy.\n"
-            "  Temporal availability lives in task_availability_windows: no rows = 24/7;\n"
+            "  Timing availability lives in task_availability_windows: no rows = 24/7;\n"
             "  it never changes Task status, Project resolution, schedule, or recurrence.\n"
             "  Deadlines: optional tasks/projects deadline_date + nullable deadline_time;\n"
             "  informational metadata that never changes status, resolution, schedule,\n"
@@ -2634,17 +2301,13 @@ class Repository:
             )
         lines.append("\nLINK TABLES")
         for task_id, condition_ids in list(snapshot.task_preconditions.items())[:limit]:
-            for condition_id in condition_ids:
-                lines.append(f"  task_preconditions: task={task_id} condition={condition_id}")
+            for condition_id in condition_ids: lines.append(f"  task_preconditions: task={task_id} condition={condition_id}")
         for task_id, sources in list(snapshot.task_prerequisites.items())[:limit]:
-            for source in sources:
-                lines.append(f"  task_prerequisites: task={task_id} source={source.key}")
+            for source in sources: lines.append(f"  task_prerequisites: task={task_id} source={source.key}")
         for project_id, condition_ids in list(snapshot.project_preconditions.items())[:limit]:
-            for condition_id in condition_ids:
-                lines.append(f"  project_preconditions: project={project_id} condition={condition_id}")
+            for condition_id in condition_ids: lines.append(f"  project_preconditions: project={project_id} condition={condition_id}")
         for project_id, sources in list(snapshot.project_prerequisites.items())[:limit]:
-            for source in sources:
-                lines.append(f"  project_prerequisites: project={project_id} source={source.key}")
+            for source in sources: lines.append(f"  project_prerequisites: project={project_id} source={source.key}")
         return "\n".join(lines)
 
     # ----------------------------------------------------------------- counts
@@ -2668,21 +2331,8 @@ class Repository:
 
     def schema_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}
-        for table in (
-            "tasks",
-            "projects",
-            "conditions",
-            "task_preconditions",
-            "project_preconditions",
-            "task_prerequisites",
-            "project_prerequisites",
-            "task_availability_windows",
-            "events",
-            "notes",
-            "assistant_threads",
-            "custom_queries",
-            "calendar_events",
-        ):
+        for table in ("tasks", "projects", "conditions", "task_preconditions", "project_preconditions", "task_prerequisites", "project_prerequisites",
+                      "task_availability_windows", "events", "notes", "assistant_threads", "custom_queries", "calendar_events"):
             row = self.db.fetch_one(f"SELECT count(*) AS n FROM public.{table}")
             counts[table] = int(row["n"]) if row else 0
         return counts
@@ -2694,5 +2344,4 @@ def _truth(value: bool | None) -> str:
 
 def _public_tables() -> tuple[str, ...]:
     from .models import PUBLIC_TABLES
-
     return PUBLIC_TABLES

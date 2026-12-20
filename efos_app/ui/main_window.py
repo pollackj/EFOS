@@ -3,21 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from PyQt6.QtCore import QByteArray, QEvent, QTimer, Qt
 from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMenu,
-    QPushButton,
-    QSizePolicy,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
-
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
+                             QMenu, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 from ..config import APP_DISPLAY_NAME, APP_VERSION, AppConfig, load_ui_state, save_ui_state
 from ..errors import EFOSError
 from ..logic import ref_in_dashboard, ref_in_registry
@@ -38,7 +25,7 @@ from .widgets import BrandHeader, NavButton, StatusDot, SuggestedFocusCard, Toas
 
 PAGE_META = [
     ("OVERVIEW", "Workspace snapshot", "Your current endeavors at a glance"),
-    ("WORKSPACE", "Dashboard", "Manage active items and map dependency chains."),
+    ("WORKSPACE", "Dashboard", "Map dependency chains and manage active items."),
     ("REGISTRY", "Canonical record", "Completed, deferred, resolved, and shelved records plus Conditions."),
     ("REASONING", "AI assistant", "Grounded two-pass routing over the live workspace."),
     ("SCHEDULE", "Calendar", "Local tasks, deadlines, and synchronized Google Calendar events."),
@@ -470,11 +457,7 @@ class MainWindow(QMainWindow):
                 candidate = next(
                     (
                         project
-                        for project in (
-                            self.view.project_resolution_candidates
-                            if self.view is not None
-                            else []
-                        )
+                        for project in (self.view.project_resolution_candidates if self.view is not None else [])
                         if project.id not in processed
                     ),
                     None,
@@ -502,17 +485,10 @@ class MainWindow(QMainWindow):
         finally: self._processing_resolution_candidates = False
 
     def _prompt_project_resolution(self, project: Project) -> bool | None:
-        status = (
-            self.view.evaluation.project_status(project.id)
-            if self.view is not None
-            else None
-        )
+        status = (self.view.evaluation.project_status(project.id) if self.view is not None else None)
         dialog = ProjectResolutionDialog(project.name, requirement_count=status.total if status is not None else 0, parent=self)
         result = dialog.exec()
         if dialog.choice is not None: return dialog.choice
-        # Accepting without a recorded button choice (for example a test double
-        # that only returns the dialog result) means Yes; dismissing means no
-        # decision at all.
         return True if result else None
 
     def _apply_connection(self, status: ConnectionStatus) -> None:
@@ -624,7 +600,7 @@ class MainWindow(QMainWindow):
         on_flow = (self.stack.currentIndex() == 1 and self.dashboard.stack.currentIndex() == 1)
         self.refresh_all()
         ref = NodeRef(kind, new_id)
-        if on_flow: self.dashboard.select_flow(ref)
+        if self.stack.currentIndex() == 1: self.dashboard.select_flow(ref)
         else: self.open_node(ref)
         self.show_toast(f"{kind.label} created", "success")
 
@@ -657,7 +633,6 @@ class MainWindow(QMainWindow):
         if not self.flush_notes(): return False
         index = self.stack.currentIndex()
         selected = self.dashboard.selected_ref
-        manage_tab = self.dashboard.stack.currentIndex()
         thread = self.chat.thread_id
         calendar_mode = self.calendar.mode
         calendar_anchor = self.calendar.anchor
@@ -672,7 +647,7 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None: apply_theme(app, value=value)
         if rebuild:
-            self._rebuild_interface(index=index, selected=selected, manage_tab=manage_tab, thread=thread, calendar_mode=calendar_mode,
+            self._rebuild_interface(index=index, selected=selected, thread=thread, calendar_mode=calendar_mode,
                                     calendar_anchor=calendar_anchor, flow_pending=flow_pending, flow_state=flow_state)
         return True
 
@@ -681,7 +656,6 @@ class MainWindow(QMainWindow):
         if not self.flush_notes(): return False
         index = self.stack.currentIndex()
         selected = self.dashboard.selected_ref
-        manage_tab = self.dashboard.stack.currentIndex()
         thread = self.chat.thread_id
         calendar_mode = self.calendar.mode
         calendar_anchor = self.calendar.anchor
@@ -694,7 +668,7 @@ class MainWindow(QMainWindow):
         self.ui_state = load_ui_state()
         app = QApplication.instance()
         if app is not None: apply_theme(app, value=self._theme_value, font_scale=self._font_scale)
-        self._rebuild_interface(index=index, selected=selected, manage_tab=manage_tab, thread=thread, calendar_mode=calendar_mode,
+        self._rebuild_interface(index=index, selected=selected, thread=thread, calendar_mode=calendar_mode,
                                 calendar_anchor=calendar_anchor, flow_pending=flow_pending, flow_state=flow_state)
         return True
 
@@ -705,15 +679,9 @@ class MainWindow(QMainWindow):
         try: return dashboard.capture_flow_state()
         except Exception: return None
 
-    def _rebuild_interface(self, *, index: int, selected: NodeRef | None, manage_tab: int, thread: str | None, calendar_mode: str,
+    def _rebuild_interface(self, *, index: int, selected: NodeRef | None, thread: str | None, calendar_mode: str,
                            calendar_anchor: datetime, flow_pending: bool = True, flow_state: dict | None = None) -> None:
         if flow_state is None: flow_state = self._capture_flow_state()
-        previous_linked = (
-            self.dashboard.linked_selection
-            if hasattr(self, "dashboard")
-            else True
-        )
-        previous_flow = self.dashboard.flow_ref if hasattr(self, "dashboard") else None
         previous_size = self.size()
         old_central = self.takeCentralWidget()
         if hasattr(self, "_clock_timer") and self._clock_timer is not None:
@@ -732,13 +700,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "toast") and self.toast is not None: self.toast.deleteLater()
         self.toast = Toast(self)
         self.refresh_all()
-        self.dashboard.set_linked_selection(previous_linked, adopt=False)
-        if selected is not None and self.view is not None: self.dashboard.select_manage(selected)
-        if (not previous_linked and previous_flow is not None and previous_flow != self.dashboard.flow_ref):
-            # Restore the independent Flow selection without forcing the tab.
-            self.dashboard.flow.select_ref(previous_flow)
-        self.dashboard.stack.setCurrentIndex(manage_tab)
-        self.dashboard.tabs.select(manage_tab, emit=False)
+        if selected is not None and self.view is not None: self.dashboard.select_flow(selected)
         if thread and self.view is not None:
             self.chat.thread_id = thread
             self.chat.refresh(self.view)
@@ -750,8 +712,6 @@ class MainWindow(QMainWindow):
         self.calendar.view_switch.select(mode_index, emit=False)
         self.set_page(min(index, len(self.pages) - 1))
         self.calendar.reload()
-        # The rebuilt Dashboard starts on Manage; re-apply the Flow zoom/centre
-        # snapshot and re-sync the shared toolbar with the restored tab.
         self.dashboard.sync_toolbar()
         if flow_state is not None: self.dashboard.restore_flow_state(flow_state)
         QTimer.singleShot(30, lambda: enable_native_title_bar(self))
@@ -814,18 +774,11 @@ class MainWindow(QMainWindow):
         """Route to the configured default landing view after startup refresh."""
         target = self._landing_view
         if target == "Overview": self.set_page(0)
-        elif target == "Flow":
-            self.set_page(1)
-            self.dashboard.show_flow()
         elif target == "Calendar": self.set_page(4)
         elif target == "Assistant": self.set_page(3)
-        elif target in ("Projects", "Tasks"):
-            self.set_page(1)
-            self.dashboard.show_manage()
-            QTimer.singleShot(0, lambda name=target: self.dashboard.focus_group(name))
         else:
             self.set_page(1)
-            self.dashboard.show_manage()
+            self.dashboard.show_flow()
 
     # -------------------------------------------------------- inspector width
     @staticmethod
@@ -837,13 +790,10 @@ class MainWindow(QMainWindow):
     def _inspector_splitters(self) -> list:
         splitters = []
         dashboard = getattr(self, "dashboard", None)
-        if dashboard is not None:
-            splitters.append(getattr(dashboard, "splitter", None))
-            splitters.append(getattr(getattr(dashboard, "flow", None), "splitter", None))
+        if dashboard is not None: splitters.append(getattr(dashboard, "splitter", None))
         registry = getattr(self, "registry", None)
         splitters.append(getattr(registry, "splitter", None))
-        # Assistant's right-hand "Query the workspace" pane is the fourth
-        # Inspector-width surface and must follow the same 360–420 px preset.
+        # Assistant's right-hand "Query the workspace" pane is the third
         chat = getattr(self, "chat", None)
         splitters.append(getattr(chat, "splitter", None))
         return [splitter for splitter in splitters if splitter is not None]
@@ -856,17 +806,12 @@ class MainWindow(QMainWindow):
             for splitter in self._inspector_splitters():
                 setter = getattr(splitter, "set_pane_width", None)
                 if callable(setter):
-                    # InspectorSplitter remembers the width and re-applies it
-                    # when a hidden page is first shown or the window resizes.
                     setter(width)
                     continue
-                # ``sizes()`` already excludes the handle, so it is the pane
-                # space available for the requested width.
+
                 total = sum(splitter.sizes())
                 if total <= 0: total = max(1, splitter.width() - splitter.handleWidth())
                 splitter.setSizes([max(1, total - width), width])
-            # The Dashboard toolbar is pinned to the left workspace column, so
-            # it must follow every Inspector-width change (drag or preset).
             self._sync_dashboard_toolbar()
         finally: self._applying_width = False
 

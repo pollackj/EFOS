@@ -125,7 +125,6 @@ EFOS_TABLES_V2_1 = frozenset(
     | {"task_recurrence_rules"}
 )
 EFOS_TABLES_V2_0 = frozenset(EFOS_TABLES_V2_1 - {"task_availability_windows"})
-# 2.2.0, 2.3.0, and 2.4.0 share the same tables; only columns/constraints differ.
 EFOS_TABLES_V2_2 = frozenset(EFOS_TABLES)
 EFOS_TABLES_V2_3 = frozenset(EFOS_TABLES)
 SCHEMA_VERSION_V2_0 = "2.0.0"
@@ -394,7 +393,7 @@ COMMENT ON COLUMN public.recurrence_series.template_deadline_time IS 'Optional l
 def migrate_schema(cur: Any, existing_tables: set[str]) -> bool:
     """Apply any supported migration in the caller's transaction.
 
-    The chain is 2.0.0 → 2.1.0 (temporal availability) → 2.2.0 (Recurrence
+    The chain is 2.0.0 → 2.1.0 (timing availability) → 2.2.0 (Recurrence
     Series) → 2.3.0 (Task/Project Deadlines) → 2.4.0 (recurring Deadlines in
     the Series template). Existing rows, notes, dependencies, deadlines, and the
     append-only event ledger are preserved. Returns True when at least one
@@ -670,7 +669,6 @@ def ensure_database(config: AppConfig | None = None, *, admin_profile: DbProfile
         raise DatabaseConnectionError(f"The target database {target.database!r} could not be opened.") from exc
     except psycopg2.Error as exc:
         raise DatabaseConnectionError(f"PostgreSQL at {target.display} refused the connection: {_clean_db_error(exc)}") from exc
-
     try:
         conn.autocommit = False
         with conn.cursor() as cur:
@@ -919,8 +917,7 @@ class Database:
                     cur.fetchone()
             finally: conn.close()
             return ConnectionStatus(True, self.profile.host, self.profile.port, self.profile.database)
-        except psycopg2.Error as exc:
-            return ConnectionStatus(False, self.profile.host, self.profile.port, self.profile.database, _clean_db_error(exc))
+        except psycopg2.Error as exc: return ConnectionStatus(False, self.profile.host, self.profile.port, self.profile.database, _clean_db_error(exc))
 
     def run_readonly_query(self, sql: str, *, max_rows: int = 200, timeout_ms: int = 8000) -> tuple[list[str], list[dict[str, Any]]]:
         validated = validate_readonly_sql(sql)
@@ -965,9 +962,6 @@ def validate_readonly_sql(sql: str) -> str:
     forbidden = _FORBIDDEN_SQL.search(normalized)
     if forbidden: raise ReadOnlyQueryError(f"The token “{forbidden.group(0).upper()}” is not permitted in a read-only query.")
     lower = normalized.lower()
-    if any(
-        token in lower
-        for token in ("information_schema", "pg_catalog", "pg_", "current_setting(", "set_config(", "dblink")
-    ):
+    if any(token in lower for token in ("information_schema", "pg_catalog", "pg_", "current_setting(", "set_config(", "dblink")):
         raise ReadOnlyQueryError("System catalogs are outside the EFOS query surface.")
     return normalized

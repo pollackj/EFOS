@@ -145,7 +145,6 @@ _RGBA_RE = re.compile(
 
 FONT_FAMILY = "Segoe UI Variable Text"
 FONT_DISPLAY = "Segoe UI Variable Display"
-
 STATE_COLORS = {"ready": "green", "blocked": "amber", "completed": "blue", "deferred": "faint", "active": "accent", "stalled": "amber",
                 "shelved": "faint", "resolved": "green", "true": "green", "false": "red", "unknown": "muted"}
 
@@ -484,11 +483,8 @@ class _PopupDwmFilter(QObject):
                 try:
                     hwnd = int(obj.winId())
                     none_color = ctypes.c_uint(0xFFFFFFFE)  # DWMWA_COLOR_NONE
-                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                        hwnd, 34, ctypes.byref(none_color), ctypes.sizeof(none_color)
-                    )
-                except Exception:
-                    pass
+                    ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(none_color), ctypes.sizeof(none_color))
+                except Exception: pass
         return super().eventFilter(obj, event)
 
 def apply_theme(app: QApplication, name: str | int | None = None, *, value: int | None = None, font_scale: str | float | None = None) -> str:
