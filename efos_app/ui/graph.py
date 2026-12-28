@@ -541,17 +541,46 @@ class FlowScene(QGraphicsScene):
         standalone_projects = [ref for ref in refs if ref.kind == NodeKind.PROJECT and ref not in connected_refs]
         standalone_conditions = [ref for ref in refs if ref.kind == NodeKind.CONDITION and ref not in connected_refs]
 
+        def _created_ts(r: NodeRef) -> float:
+            if r.kind is NodeKind.TASK: item = snapshot.tasks.get(r.id)
+            elif r.kind is NodeKind.PROJECT: item = snapshot.projects.get(r.id)
+            else: item = snapshot.conditions.get(r.id)
+            return item.created_at.timestamp() if (item and item.created_at) else float("inf")
+
+        def _has_preconditions(r: NodeRef) -> bool:
+            if r.kind is NodeKind.CONDITION: return True
+            if snapshot.preconditions_for(r): return True
+            frontier = list(snapshot.prerequisites_for(r))
+            seen: set[NodeRef] = set()
+            while frontier:
+                curr = frontier.pop()
+                if curr in seen: continue
+                seen.add(curr)
+                if snapshot.preconditions_for(curr): return True
+                frontier.extend(snapshot.prerequisites_for(curr))
+            return False
+
+        def _node_sort_key(r: NodeRef) -> tuple[int, float, str]:
+            return (1 if _has_preconditions(r) else 0, _created_ts(r), snapshot.get_name(r).casefold())
+
         # Build incoming adjacency map (target -> sorted upstream sources)
         incoming: dict[NodeRef, list[NodeRef]] = {ref: [] for ref in chain_refs}
         outgoing: dict[NodeRef, list[NodeRef]] = {ref: [] for ref in chain_refs}
         for edge in all_edges:
             incoming[edge.target].append(edge.source)
             outgoing[edge.source].append(edge.target)
-        for ref in chain_refs: incoming[ref].sort(key=lambda r: (r.kind.value, snapshot.get_name(r).casefold()))
+        for ref in chain_refs: incoming[ref].sort(key=_node_sort_key)
 
         # Sinks are the rightmost nodes in each connected chain (e.g., Projects)
-        sinks = sorted([ref for ref in chain_refs if not outgoing[ref]],
-                       key=lambda r: (0 if r.kind == NodeKind.PROJECT else 1, snapshot.get_name(r).casefold()))
+        sinks = sorted(
+            [ref for ref in chain_refs if not outgoing[ref]],
+            key=lambda r: (
+                1 if _has_preconditions(r) else 0,
+                0 if r.kind == NodeKind.PROJECT else 1,
+                _created_ts(r),
+                snapshot.get_name(r).casefold(),
+            ),
+        )
 
         # Column assignment: "source" ("From start") vs. "sink" ("To finish")
         if self.layout_mode == "sink":
@@ -616,23 +645,23 @@ class FlowScene(QGraphicsScene):
                 _place_subtree(sink)
                 cursor_y += NODE_GAP_Y * 0.5
 
-        for ref in sorted(chain_refs, key=lambda r: snapshot.get_name(r).casefold()):
+        for ref in sorted(chain_refs, key=_node_sort_key):
             if ref not in placed: _place_subtree(ref)
 
         max_chain_x = max((pos[0] for pos in positions.values()), default=left_margin - step_x)
 
         # Standalone items on the right
         standalone_start_x = max_chain_x + step_x + 80.0
-        for index, ref in enumerate(sorted(standalone_tasks, key=lambda r: snapshot.get_name(r).casefold())):
+        for index, ref in enumerate(sorted(standalone_tasks, key=_node_sort_key)):
             positions[ref.key] = (standalone_start_x, top_margin + index * step_y)
 
         project_x = standalone_start_x + step_x + 40.0
-        for index, ref in enumerate(sorted(standalone_projects, key=lambda r: snapshot.get_name(r).casefold())):
+        for index, ref in enumerate(sorted(standalone_projects, key=_node_sort_key)):
             positions[ref.key] = (project_x, top_margin + index * step_y)
 
         cond_x = standalone_start_x
         cond_y = top_margin + len(standalone_tasks) * step_y + (60.0 if standalone_tasks else 0.0)
-        for index, ref in enumerate(sorted(standalone_conditions, key=lambda r: snapshot.get_name(r).casefold())):
+        for index, ref in enumerate(sorted(standalone_conditions, key=_node_sort_key)):
             positions[ref.key] = (cond_x, cond_y + index * step_y)
 
         return positions

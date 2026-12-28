@@ -20,23 +20,30 @@ required at runtime.
   locally persisted settings.
 - **Suggested Focus** — a four-tier recommendation cascade over live database
   state: Ready Task, critical milestone, stalled Project, revisit candidate.
-  Clicking it opens the shared Inspector without changing any data.
-- **Flat dependency canvas** — only Tasks, Projects, and external Conditions.
-  Condition → entity is a Precondition; entity → entity is a Prerequisite.
-- - **Dashboard: Dependency Canvas & Inspector** — one unified workspace holding
-  active work: **Ready** and **Blocked** Tasks, **Active** and **Stalled** Projects,
-  and Conditions. Its top toolbar places **Find node…** autocomplete on the left,
-  **Dependency Canvas** centered, the six canvas tools (auto-layout direction,
-  auto layout, fit, zoom out/in, and the dependency guide) on the right edge of
-  the canvas, and **+ New** alongside **TIMING** above the Inspector.
-- **Independent Inspector & TIMING drawer** — Dashboard and Registry each host
-  their own independent `InspectorPanel` instance because active and closed
-  records live in separate workspaces (only Conditions appear in both). The
-  right-hand pane is a draggable 360–420 px surface (Settings presets:
-  360 / 390 / 420 px), notes save on focus blur, and the top-bar **TIMING**
-  button toggles a floating **Timing Drawer** over the Inspector (holding
-  Availability, Schedule, Recurrence, and Deadline editors) without covering
-  the canvas.
+  Clicking it opens the appropriate workspace's Inspector without changing any data.
+- **Dashboard & Dependency Canvas** — a unified workspace displaying **Ready**
+  and **Blocked** Tasks, **Active** and **Stalled** Projects, and Conditions as
+  a flat dependency graph. Condition → entity relationships are Preconditions;
+  Task or Project → Task or Project relationships are Prerequisites.
+  Auto-layout prioritizes branches without direct or upstream Preconditions,
+  then branches with Preconditions, ordering each group by creation time
+  (oldest first). Projects take precedence among sinks within each group.
+  Standalone entities are arranged separately on the right. Canvas controls
+  include Find node… autocomplete, layout direction (From start or To finish),
+  auto-layout, fit, zoom, and a dependency guide.
+- **Independent Inspectors & Timing Drawer** — the Dashboard and Registry
+  maintain independent Inspector selections, with Conditions being the only
+  entities appearing in both workspaces. Each Inspector supports a draggable
+  width of 360–420 px (Settings presets: 360 / 390 / 420 px), automatic note
+  saving on focus blur, and an **Unlocks** section listing direct downstream
+  Tasks and Projects, with eligible relationships detachable from the source.
+  The **TIMING** button opens a floating drawer over the Inspector without
+  obscuring the canvas, providing Availability, Schedule, Recurrence, and
+  Deadline editors. The **+ New** button provides entity creation.
+- **Task age accents** — non-recurring active Tasks change from blue to white,
+  red, and brown as they age. Completed non-recurring Tasks retain the color
+  corresponding to their age at completion; recurring and Deferred Tasks
+  retain the default blue Task accent. Age is independent of Status.
 - **Sortable Registry** — All/Tasks/Projects/Conditions filters, typed column
   sorting, autocomplete search, and closed-record history. Registry membership
   is state-based: **Completed** and **Deferred** Tasks, **Resolved** and
@@ -61,8 +68,11 @@ required at runtime.
   The template also carries the Deadline offset and optional Deadline time, so
   each successor's Deadline advances with its own occurrence. A fixed four-hour
   grace period auto-defers an uncompleted execution; completion and deferral
-  propagate the next scheduled Task immediately. A seven-day correction period
-  ends with counter finalization, event-ledger history, and deletion of the
+  propagate the next scheduled Task immediately (if the Series has another
+  occurrence). Ready recurring Tasks may be completed before their scheduled
+  start. Successors inherit template dependencies and the predecessor's direct
+  outgoing Prerequisite relationships to Tasks and Projects. A seven-day correction
+  period ends with counter finalization, event-ledger history, and deletion of the
   execution Task. A Series never appears in the Registry, on the Dependency
   Canvas, or as a dependency target.
 - **Append-only audit ledger** — `public.events` rejects UPDATE and DELETE and
@@ -142,9 +152,9 @@ administrative credentials; if neither role may migrate, startup stops with the
 exact missing-object report. Starting from an empty database still executes the
 canonical schema verbatim.
 To apply the migration without opening the UI, run
-`.\.venv\Scripts\python.exe main.py --self-test`; it starts the service, performs
-the row-preserving migration, reconciles recurrence state, validates the schema,
-and writes `efos_selftest.json`.
+`.\.venv\Scripts\python.exe main.py --self-test`; it starts the service,
+performs the row-preserving migration, reconciles recurrence state,
+validates the schema, and writes `efos_selftest.json`.
 
 ### 3. Build the Windows executable
 
@@ -157,8 +167,8 @@ Output: `release/EFOS.exe`, a portable one-file windowed executable, plus
 `EFOS.lnk`. Add `-DesktopShortcut` to place a shortcut on the Desktop.
 The build first packages into `build/release-staging`, runs the staged
 binary's `--self-test` against the configured database, and only then
-replaces `release/EFOS.exe`; the previous verified executable is preserved
-at `.tmp/EFOS.previous.exe`.
+replaces `release/EFOS.exe`; the previous verified executable is
+preserved at `.tmp/EFOS.previous.exe`.
 
 Verify a packaged build without opening a window:
 
@@ -235,8 +245,8 @@ transitions, maintain `previous_state`, synchronize the project requirements fla
 keep a Deadline date present whenever a Deadline time is set (including in the
 Series template), and block UPDATE/DELETE on `events`. The availability table has
 its own range constraints and `ON DELETE CASCADE` foreign key; it is not referenced
-by any dependency trigger. Deadline columns are independent metadata: no trigger or
-constraint couples them to Status, resolution, scheduling, or availability.
+by any dependency trigger. Deadline columns are independent metadata: no trigger
+or constraint couples them to Status, resolution, scheduling, or availability.
 Execution deletion cascades its dependency rows, and
 `recurrence_series.current_task_id` is protected by a partial unique index.
 
@@ -328,8 +338,10 @@ the default.
 
 Entity state determines workspace membership, never record age:
 
-- **Dashboard (Dependency Canvas)** — Ready and Blocked Tasks, Active and Stalled Projects, and Conditions.
-- **Registry** — Completed and Deferred Tasks, Resolved and Shelved Projects, and Conditions.
+- **Dashboard (Dependency Canvas)** — Ready and Blocked Tasks,
+  Active and Stalled Projects, and Conditions.
+- **Registry** — Completed and Deferred Tasks, Resolved and Shelved Projects,
+  and Conditions.
 
 - Recurring executions follow their Status: active executions sit on the Dashboard,
   while retained Completed or Deferred executions appear only in the Registry.
@@ -342,21 +354,25 @@ Entity state determines workspace membership, never record age:
   a Task in the Registry), that workspace clears its Inspector immediately.
 - Automated state derivation, recurrence succession, Project transitions, and the
   background scheduler all update this state-based membership automatically.
+- The Inspector shows incoming Dependencies and, for Tasks and Projects with
+  direct downstream targets, an **Unlocks** section. Unlocks lists direct
+  dependents, not all transitively reachable entities. Other requirements on a
+  dependent may still prevent it from becoming Ready or eligible for resolution.
 
 Lifecycle operations available from each Inspector:
 
 | Entity | Workspace | Operations |
 |---|---|---|
-| Ready / Blocked Task | Dashboard | Complete (subject to existing restrictions), Defer, Delete, edit name/Notes, configure Availability/Schedule/Recurrence/Deadline; Flow also configures dependency chains |
+| Ready / Blocked Task | Dashboard | Complete (Ready only; recurring Tasks may complete early), Defer, Delete, edit name/Notes, configure Availability/Schedule/Recurrence/Deadline, edit dependencies on the Dependency Canvas |
 | Completed / Deferred Task | Registry | Inspect, rename, edit Notes, Delete, and the lifecycle operations below |
 | Active / Stalled Project | Dashboard | Inspect, rename, edit Notes, Delete, Shelve (Active only), Mark stalled (Active only), Reactivate (Stalled), configure Deadline, edit dependencies |
 | Resolved / Shelved Project | Registry | Inspect, rename, edit Notes, Delete, Reopen (Resolved) or Unshelve (Shelved) to Active, configure Deadline |
 
 Task reopening and correction rules:
 
-- A **non-recurring Completed Task** may be reopened; it returns to Ready
-  when its dependencies are still satisfied (otherwise it returns to Blocked,
-  which is what the database state machine permits).
+- A **non-recurring Completed Task** may be reopened; it returns to
+  Ready when its dependencies are still satisfied (otherwise it returns
+  to Blocked, which is what the database state machine permits).
 - A **recurring Completed Task** cannot be reopened
   because its successor occurrence already exists.
 - A **non-recurring Deferred Task** may be reopened to Ready when
@@ -369,6 +385,25 @@ Task reopening and correction rules:
   Registry (Reopen / Unshelve). Reopening a Resolved Project clears its satisfied
   dependencies and restores the undefined-requirements placeholder, as before.
 
+### Task age accents
+
+Task accents provide a visual indication of staleness, not priority or Status.
+For non-recurring Ready/Blocked Tasks, age is elapsed time since creation.
+For Completed non-recurring Tasks, it is elapsed time from creation to
+completion; the color freezes at completion and remains visible in the Registry.
+
+| Age | Task accent |
+|---|---|
+| Less than 1 week | Blue |
+| 1 week to less than 2 weeks | White |
+| 2 weeks to less than 3 weeks | Red |
+| 3 weeks or more | Brown |
+
+Recurring Tasks and Deferred Tasks use the default blue Task accent. The
+Dependency Canvas and Inspector use these accents for Task identity; the
+Registry applies them to Task icons and Completed status text. Status labels,
+state transitions, dependency evaluation, and Suggested Focus are unchanged.
+
 ### Timing Drawer
 
 The top-bar **TIMING** button opens a floating **Timing Drawer** over the Inspector
@@ -377,18 +412,19 @@ so the general metadata area stays uncluttered. Each property is independent:
 | Property | Non-recurring Task | Recurring Task | Project |
 |---|---|---|---|
 | **Availability** | Yes | Yes (current execution) | No |
-| **Schedule** | Yes | Yes (fixed occurrence window) | No |
+| **Schedule** | Yes | Yes (current occurrence; recurrence must be removed before clearing) | No |
 | **Recurrence** | Yes (creates a Series) | Yes (current execution only) | No |
 | **Deadline** | Yes | Yes (Series template; advances with each execution) | Yes |
 
 - **Availability** describes when a Task can be performed and never changes Status.
 - **Schedule** is a dated block on the Calendar and never changes Status.
-- **Recurrence** attaches the Task to a Recurrence Series. A Deadline no
-  longer blocks recurrence configuration, and the drawer offers Deadline
+- **Recurrence** attaches a scheduled Task to a Recurrence Series.
+  Save a Schedule before configuring recurrence. A Deadline does not
+  block recurrence configuration, and the drawer offers Deadline
   editing on recurring executions as well as ordinary Tasks.
-- **Deadline** is optional target metadata with a required date and an
-  optional time. On a recurring Task it is part of the Series template
-  rather than a separate rule; see **Deadlines** below.
+- **Deadline** is optional target metadata with a required date and
+  an optional time. On a recurring Task it is part of the Series
+  template rather than a separate rule; see **Deadlines** below.
 
 ### Deadlines
 
@@ -398,15 +434,18 @@ A recurring Task's Deadline belongs to its Recurrence Series and
 advances with each generated execution.
 
 - **Required date, optional time.** `public.tasks` and `public.projects` store
-  `deadline_date date` plus a nullable `deadline_time time without time zone`. A
-  date-only Deadline keeps `deadline_time = NULL`; EFOS never invents a midnight
-  time. The Deadline dialog exposes a date field and an opt-in **Also specify a
-  time** control, and supports setting, editing, and clearing.
+  `deadline_date date` plus a nullable `deadline_time time without time zone`.
+  A date-only Deadline keeps `deadline_time = NULL`; EFOS never invents a
+  midnight time. The Deadline dialog exposes a date field and an opt-in
+  **Also specify a time** control, and supports setting, editing, and clearing.
 - **Independent of Schedule and Availability.** A Task may have neither a
-  Schedule nor a Deadline, a Schedule without a Deadline, a Deadline without a
-  Schedule, or both. Setting or changing one property never configures or
-  rewrites the other; the current execution's Deadline remains fixed when its
-  Schedule moves. Projects have a Deadline but no Schedule or Availability.
+  Schedule nor a Deadline, a Schedule without a Deadline, a Deadline without
+  a Schedule, or both. Setting or changing one property does not rewrite the
+  other's stored value; the current execution's Deadline remains fixed when
+  its Schedule moves. On recurring Tasks, a Schedule edit updates the Series'
+  occurrence anchor and window and recalculates its next occurrence; it does
+  not recompute the stored Deadline offset. Projects have a Deadline but no
+  Schedule or Availability.
 - **Recurring Tasks: Series-owned advancement.** The Recurrence Series template
   stores `template_deadline_offset_days` (the Deadline's offset in calendar days
   from each execution's scheduled occurrence date) and `template_deadline_time`.
@@ -417,7 +456,9 @@ advances with each generated execution.
   a January 6, 2027 Deadline, then a February 4 execution with a February 6
   Deadline, and so on. Month boundaries, skipped months, leap years, and year
   transitions follow the existing Recurrence Series progression because the
-  successor occurrence date is the base.
+  successor occurrence date is the base. This is relative-offset advancement,
+  not a separate calendar-day recurrence for Deadlines. For example, a stored
+  offset of two days yields a December 8 Deadline for a December 6 successor.
 - **Every successor path uses the template.** Completion, manual deferral, and
   automatic four-hour grace expiry all terminate the current execution and run
   the same succession path, so each produces the same advanced Deadline. Missed
@@ -458,8 +499,8 @@ advances with each generated execution.
   advanced Deadline becomes visible. The stored Deadline survives Completion,
   Deferral, Resolution, and Shelving, and becomes visible again if the entity
   returns to an active state.
-- **Interaction.** Double-clicking a Task's or Project's Deadline opens the
-  **Dependency Canvas** on the Dashboard with that entity selected
+- **Interaction.** Double-clicking a Task's or Project's Deadline opens
+  the **Dependency Canvas** on the Dashboard with that entity selected
   in the Inspector, matching scheduled-Task navigation.
 - **Overview.** The Overview metric tile is **Deadlines** (replacing the former
   Scheduled Blocks tile). It counts Deadlines belonging to Active Tasks
@@ -479,8 +520,8 @@ Each Series owns:
 - the recurrence rule (`daily` / `weekly` / `monthly` / `yearly`, interval,
   by-day or month-day selection, occurrence count or until-date bound);
 - exactly one **mutable Task template** (name, scheduled window clock,
-  availability windows, preconditions, prerequisites, note content,
-  and the Deadline offset/time template);
+  availability windows, incoming preconditions and prerequisites,
+  note content, and the Deadline offset/time template);
 - `current_task_id`, the single open execution Task;
 - `next_occurrence_at`, the candidate successor occurrence; and
 - finalized `completed_count` and `deferred_count` counters.
@@ -488,16 +529,16 @@ Each Series owns:
 **Successive execution Tasks.** Every recurrence occurrence is a new, distinct
 Task with its own id, lifecycle state, schedule, dependency rows, note, and
 event history. Monday's execution is Task A, Tuesday's is Task B, and so on;
-`created_at` provides their chronological order. The Series reference is updated
-transactionally whenever a successor is created, so only one execution owns the
-Series at a time. Changes to the template affect subsequent executions only;
-already-created execution Tasks are never rewritten.
+`created_at` provides their chronological order. The Series reference is
+updated transactionally whenever a successor is created, so only one execution
+owns the Series at a time. Changes to the template affect subsequent
+executions only; already-created execution Tasks are never rewritten.
 
 **Scheduling.** Occurrences are generated from calendar dates with local
-wall-clock times, so month lengths, year boundaries, leap years, and daylight
-saving transitions are handled correctly (a 09:00 daily execution remains
-09:00 across a DST change). EFOS creates one applicable execution at a time
-rather than generating an unlimited future collection.
+wall-clock times, so month lengths, year boundaries, leap years, and
+daylight saving transitions are handled correctly (a 09:00 daily execution
+remains 09:00 across a DST change). EFOS creates one applicable execution
+at a time rather than generating an unlimited future collection.
 
 **Deadline succession.** The Series template also stores the Deadline
 offset from the execution occurrence date and the optional Deadline time.
@@ -519,45 +560,60 @@ not user-configurable. Manual deferral remains available alongside automatic
 deferral. The execution terminates at completion or deferral; the next
 scheduled Task is created immediately, transactionally, and exactly once.
 The same propagation path is used whether the trigger is a user action,
-the scheduler, or startup reconciliation. Recurring executions may not
-be Completed before their scheduled start time; ordinary Tasks may.
+the scheduler, or startup reconciliation. A Ready recurring Task can be
+Completed before its scheduled start; this terminates that execution and
+advances the Series to the next scheduled occurrence. A completion attempt
+at or after grace expiry automatically defers the execution instead.
+Ordinary Ready Tasks may also be completed before their scheduled start.
 
-**Seven-day correction and finalization.** A Completed or Deferred execution
-enters a seven-day correction period. During that period the execution remains
-inspectable and associated with its Series, the next execution may already be
-running, and a Deferred outcome may be corrected to Completed. Correction does
-not reopen the Task and never creates another successor. When the period
-expires, EFOS finalizes the outcome, increments the matching Series counter,
-records the relevant history in the append-only event ledger, and deletes the
-execution Task. After deletion the outcome cannot be corrected. Completed and
-Deferred executions share this lifecycle. There is no Task archival and no
-separate recurring-execution history table: the event ledger is the historical
-record.
+**Seven-day correction and finalization.** A Completed or Deferred
+execution enters a seven-day correction period. During that period the
+execution remains inspectable and associated with its Series, the next
+execution may already be running, and a Deferred outcome may be corrected
+to Completed. Correction does not reopen the Task and never creates another
+successor. When the period expires, EFOS finalizes the outcome, increments
+the matching Series counter, records the relevant history in the append-only
+event ledger, and deletes the execution Task. After deletion the outcome
+cannot be corrected. Completed and Deferred executions share this lifecycle.
+There is no Task archival and no separate recurring-execution history table:
+the event ledger is the historical record.
 
-**Dependencies.** Dependencies remain execution-specific: a relationship
-involving a recurring Task references an individual execution Task, never its
-Series. Dependency rows are copied from the template onto each successor.
-When an execution is finalized and deleted, its dependency rows are removed by
-the existing cascading deletion behavior and the removal is recorded in the
-event ledger. A dependent Task previously blocked by a Deferred prerequisite
-is released by that removal rather than remaining permanently blocked; the
-same is true when the prerequisite was Completed. The ledger retains
-the creation, removal, and Task state transition history.
+**Dependencies and successor inheritance.** Each relationship still references
+an individual Task execution, never a Series. At succession, the new Task
+receives its incoming Preconditions and Prerequisites from the Series template.
+The repository also copies the terminating execution's direct outgoing
+Prerequisite relationships to the successor, for both dependent Tasks and
+Projects. It creates missing successor links in the same transaction as
+succession and records them as `dependency.added` events. For example, if
+Take Out Trash is a prerequisite for Home Maintenance, the successor remains
+a prerequisite for Home Maintenance without manual reattachment.
 
-**Missed occurrences and startup reconciliation.** If EFOS is closed when one
-or more occurrences would have been processed, those missed occurrences are
-skipped. On startup EFOS reconciles every active Series against the current
-local date and time before the application presents its initial current-state
-view: expired grace periods are auto-deferred, interrupted succession is
-finished, the schedule advances past missed occurrences, and the next applicable
-future execution Task is created. No Task, completion, deferral, or
-execution-history record is fabricated for a skipped occurrence; the resulting
-historical gaps are intentional. The same reconciliation runs on every
-60-second scheduler pulse.
+The predecessor's links are **retained**, not moved, during its seven-day
+correction period. Both links participate in ordinary conjunctive evaluation:
+Completing the predecessor satisfies its link, but a new incomplete successor
+is a separate unsatisfied Prerequisite. A Deferred predecessor's link remains
+unsatisfied until corrected, detached, or removed by finalization. At
+finalization, the predecessor and its links are deleted through the existing
+cascade; the event ledger retains the removal and execution history. Deletion
+releases only the deleted prerequisite, not the successor or any other
+remaining requirements. If a Series has no further occurrence, no successor
+link is created. The Recurrence Series itself remains an internal structural
+object, not a dependency target.
 
-**Counters.** Completion and deferral counters are updated only at
-finalization, so a correction made during the correction period is
-reflected in the final totals.
+**Missed occurrences and startup reconciliation.** If EFOS is closed when
+one or more occurrences would have been processed, those missed occurrences
+are skipped. On startup EFOS reconciles every active Series against the
+current local date and time before the application presents its initial
+current-state view: expired grace periods are auto-deferred, interrupted
+succession is finished, the schedule advances past missed occurrences,
+and the next applicable future execution Task is created. No Task,
+completion, deferral, or execution-history record is fabricated for
+a skipped occurrence; the resulting historical gaps are intentional.
+The same reconciliation runs on every 60-second scheduler pulse.
+
+**Counters.** Completion and deferral counters are updated
+only at finalization, so a correction made during the
+correction period is reflected in the final totals.
 
 ### Notes
 
@@ -576,9 +632,9 @@ Exactly two DeepSeek calls per ordinary message:
 2. **SQL compiler or grounded text**. SQL runs inside a `READ ONLY` transaction
    with a statement timeout, 200-row cap, and a strict local guard.
 
-The top-3 priorities preset is intercepted before any model
-call and answered by a deterministic, read-only analyzer
-that only selects authoritatively Ready Tasks.
+The top-3 priorities preset is intercepted before any
+model call and answered by a deterministic, read-only
+analyzer that only selects authoritatively Ready Tasks.
 
 Conversation threads are stored in PostgreSQL. The repository keeps at
 most 256 threads with a rolling FIFO deletion at the boundary. Custom
@@ -596,9 +652,9 @@ prompt and support create, edit, delete, reorder, and favorite pins.
   header displays `Sync Unavailable — Data Stale as of [timestamp]`.
 - Incoming datetimes are converted to the local Windows system timezone
   before storage because schedules use `timestamp without time zone`.
-- Collision detection runs entirely offline against the persisted cache. Local
-  scheduling conflicts present a warning with an explicit **Force Save** button.
-  The legacy API-key audit panel is removed.
+- Collision detection runs entirely offline against the persisted cache.
+  Local scheduling conflicts present a warning with an explicit
+  **Force Save** button. The legacy API-key audit panel is removed.
 - Local Task and Project Deadlines are rendered alongside the synchronized
   cache as all-day markers; they are EFOS metadata and are never written
   back to Google Calendar.
@@ -621,16 +677,19 @@ runs the same reconciliation before any view is loaded.
   and dependency health, plus a **+ New** menu button in the hero card. The
   **Deadlines** tile counts only Active Tasks and Active/Stalled Projects.
 - **Dashboard (Dependency Canvas)** — the toolbar title reads **Dependency
-  Canvas**. Create via the **+ New** menu above the Inspector, jump to any node
-  via **Find node…**, drag from a node's right-hand port to add dependencies,
-  wheel-zoom, middle-drag to pan, and double-click an edge or press Delete to
-  remove a dependency. Clicking **TIMING** above the Inspector opens the
-  floating Timing Drawer to configure Availability, Schedule, Recurrence, and
-  Deadlines; the Inspector also lets you rename, write notes, defer/reopen,
-  shelve/unshelve, and toggle Conditions. Availability and Deadline rows appear
-  only when configured; recurring executions show their Series schedule, the
-  fixed `4 hours` grace period, and finalized Series counters, while a retained
-  execution shows its seven-day correction window. A recurring Task's Deadline
+  Canvas**. Create via the **+ New** menu above the Inspector, jump to any
+  node via **Find node…**, drag from a node's right-hand port to add
+  dependencies, wheel-zoom, middle-drag to pan, and double-click an edge or
+  press Delete to remove a dependency. Clicking **TIMING** above the Inspector
+  opens the floating Timing Drawer to configure Availability, Schedule,
+  Recurrence, and Deadlines; the Inspector also lets you rename, write notes,
+  defer/reopen, shelve/unshelve, and toggle Conditions. Availability and
+  Deadline rows appear only when configured; recurring executions show their
+  Series schedule, the fixed `4 hours` grace period, and finalized Series
+  counters, while a retained execution shows its seven-day correction window.
+  Completing a Ready recurring Task before its scheduled start is permitted.
+  The **Unlocks** section lists direct downstream dependents; recurring Tasks
+  carry those outgoing links into their successors. A recurring Task's Deadline
   is editable in the Timing Drawer, updating the Series template so future
   executions advance their Deadlines. When a Project's defined requirements are
   all satisfied, a Yes/No dialog asks whether the Project is actually finished.
@@ -681,16 +740,18 @@ The suite creates and drops disposable PostgreSQL databases
   2.0.0 → 2.1.0 → 2.2.0 → 2.3.0 → 2.4.0 migration with Task, Project, note,
   dependency, recurrence-configuration, Deadline-column, Series Deadline-template,
   and event-ledger preservation
-- the complete recurring-Tasks lifecycle: Recurrence Series creation from a
-  Task, successive distinct execution Tasks, mutable template application,
-  completion-triggered and manual-deferral-triggered propagation, automatic
-  deferral exactly four hours after the scheduled window ends, exactly-once
-  propagation under repeated scheduler execution and interrupted recovery,
-  `current_task_id` maintenance, Deferred → Completed correction inside seven
-  days, no correction after finalization, counter updates only at finalization,
-  finalized Task deletion, event-ledger retention, dependency removal and
-  dependent-Task release on prerequisite deletion, missed-occurrence skipping,
-  and startup reconciliation before the first view
+- the complete recurring-Tasks lifecycle: Recurrence Series creation from a Task,
+  successive distinct execution Tasks, mutable template application, completion-
+  triggered and manual-deferral-triggered propagation, automatic deferral exactly
+  four hours after the scheduled window ends, exactly-once propagation under
+  repeated scheduler execution and interrupted recovery, `current_task_id`
+  maintenance, Deferred → Completed correction inside seven days, no correction
+  after finalization, counter updates only at finalization, finalized Task
+  deletion, event-ledger retention, inheritance of outgoing Task prerequisite
+  links, removal of predecessor links while successor links remain, manual
+  detachment and dependent-Task release once no other prerequisites block it,
+  early completion of Ready recurring and ordinary Tasks, missed-occurrence
+  skipping, and startup reconciliation before the first view
 - Registry and Dependency Canvas exclusion of Recurrence Series
 - calendar recurrence generation across month lengths, leap years,
   year boundaries, and daylight saving wall-clock transitions
@@ -717,9 +778,9 @@ The suite creates and drops disposable PostgreSQL databases
   acceptance scenario), advancement through completion, manual deferral, and
   automatic grace expiry, retained-execution and template-edit separation,
   all-day red Calendar placement, optional time display, Task and Project
-  Deadline double-click navigation to Dashboard → Manage, active-entity Calendar
-  visibility, no lifecycle consequences for a missed Deadline, and the Overview
-  Deadlines tile replacing Scheduled Blocks
+  Deadline double-click navigation to the Dashboard's Dependency Canvas,
+  active-entity Calendar visibility, no lifecycle consequences for a missed
+  Deadline, and the Overview Deadlines tile replacing Scheduled Blocks
 - the Inspector architecture: independent selection per workspace,
   selection invalidation when an entity leaves a workspace, and
   state-based membership across every Task and Project state

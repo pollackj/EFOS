@@ -178,8 +178,6 @@ class EFOSService:
                 "prerequisite before completing it."
             )
         if not view.evaluation.task_status(task_id).ready: raise ConflictError("The status barrier is unresolved; completion is locked.")
-        if task.is_recurring and task.scheduled_start is not None and now < task.scheduled_start:
-            raise ConflictError("A recurring Task cannot be completed before its scheduled start time.")
         if (task.is_recurring and task.scheduled_end is not None and now >= task.scheduled_end + GRACE_PERIOD):
             self.repo.terminate_recurring_task(task_id, TaskState.DEFERRED, reason="automatic grace expiry", now=now, automatic=True)
             self.load_view()
@@ -187,6 +185,7 @@ class EFOSService:
                 "The four-hour grace period expired; this recurring execution "
                 "was deferred automatically."
             )
+
         validate_task_transition(task.current_state, TaskState.COMPLETED)
         if task.is_recurring: self.repo.terminate_recurring_task(task_id, TaskState.COMPLETED, reason="completed", now=now)
         else: self.repo.transition_task(task_id, TaskState.COMPLETED, expected=task.current_state, reason="completed")

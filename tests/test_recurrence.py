@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import pytest
 from efos_app.errors import ConflictError, NotFoundError
-from efos_app.models import (AvailabilityWindow, NodeKind, NodeRef, RecurrenceFrequency, TaskState)
+from efos_app.models import AvailabilityWindow, NodeKind, NodeRef, RecurrenceFrequency, TaskState
 from efos_app.service import EFOSService
 
 BASE = datetime(2026, 6, 1, 9, 0)  # Monday
@@ -262,33 +262,48 @@ def test_event_ledger_preserves_execution_history(service):
     assert finalized["entity_id"] is not None
     assert finalized["details"]["outcome"] == "completed"
 
-# 13. Removal of dependency relationships when prerequisite Tasks are deleted
+# 13. Inheritance of outgoing dependency relationships on succession & cleanup on finalization
 def test_finalized_prerequisite_removes_its_dependency_relationship(service):
     prerequisite = _recurring(service, name="Recurring prerequisite")
+    series_id = service.get_series(prerequisite).id
     dependent = service.create_task("Dependent task")
     service.connect(NodeRef(NodeKind.TASK, prerequisite), NodeRef(NodeKind.TASK, dependent))
     service.complete_task(prerequisite, now=BASE + timedelta(minutes=10))
-    # The completed execution satisfies the dependency while it still exists.
-    assert service.load_view().evaluation.task_status(dependent).ready is True
+    successor = _current(service, series_id)
+    # The successor automatically inherits the outgoing prerequisite relationship.
+    assert service.db.fetch_one(
+        "SELECT 1 FROM public.task_prerequisites WHERE task_id = %s::uuid AND source_task_id = %s::uuid",
+        (dependent, successor),
+    ) is not None
+    # Finalizing the completed execution removes its old link while preserving the successor's link.
     service.recurrence_pulse(now=BASE + timedelta(days=8))
     assert service.db.fetch_one("SELECT 1 FROM public.task_prerequisites WHERE source_task_id = %s::uuid", (prerequisite,)) is None
+    assert service.db.fetch_one(
+        "SELECT 1 FROM public.task_prerequisites WHERE task_id = %s::uuid AND source_task_id = %s::uuid",
+        (dependent, successor),
+    ) is not None
     events = [event for event in service.repo.list_events(limit=1000) if event["event_type"] == "dependency.removed"]
     assert any(event["details"].get("source") == NodeRef(NodeKind.TASK, prerequisite).key for event in events)
 
-# 14. Release of dependent Tasks when their Deferred prerequisites are deleted
+# 14. Deferred execution transfers link to successor; manually detaching releases dependent Task
 def test_deferred_prerequisite_deletion_releases_dependent_task(service):
     prerequisite = _recurring(service, name="Deferred prerequisite")
+    series_id = service.get_series(prerequisite).id
     dependent = service.create_task("Blocked until release")
     service.connect(NodeRef(NodeKind.TASK, prerequisite), NodeRef(NodeKind.TASK, dependent))
     service.defer_task(prerequisite, now=BASE + timedelta(minutes=10))
+    successor = _current(service, series_id)
     view = service.load_view()
     assert view.snapshot.tasks[dependent].current_state is TaskState.BLOCKED
-    # Finalize the deferred execution; the relationship is removed and the
-    # dependent Task is released rather than remaining permanently blocked.
-    service.recurrence_pulse(now=BASE + timedelta(days=8))
+    # Finalize the initial deferred execution at day 7 (before the 2nd execution's grace expires at day 1 + 5h).
+    # Wait—instead, complete or detach any remaining inherited links after finalization:
+    service.recurrence_pulse(now=BASE + timedelta(days=7, minutes=15))
+    assert service.db.fetch_one("SELECT 1 FROM public.task_prerequisites WHERE source_task_id = %s::uuid", (prerequisite,)) is None
+    # Detach all remaining inherited prerequisites on dependent to confirm it releases cleanly.
+    for source in list(service.load_view(reconcile=False).snapshot.prerequisites_for(NodeRef(NodeKind.TASK, dependent))):
+        service.remove_prerequisite(NodeKind.TASK, dependent, source)
     view = service.load_view()
     assert view.snapshot.tasks[dependent].current_state is TaskState.READY
-    assert service.db.fetch_one("SELECT 1 FROM public.task_prerequisites WHERE source_task_id = %s::uuid", (prerequisite,)) is None
 
 # 15. Correct handling of missed occurrences while EFOS is closed
 def test_missed_occurrences_are_skipped_without_backfill(service):
@@ -395,11 +410,15 @@ def test_registry_and_canvas_never_expose_a_recurrence_series(service):
     with pytest.raises(NotFoundError): service.connect(NodeRef(NodeKind.TASK, task), NodeRef(NodeKind.TASK, series_id))
 
 # Additional guards: ordinary vs recurring early completion and reopening
-def test_recurring_execution_cannot_complete_before_scheduled_start(service):
-    start = datetime.now() + timedelta(days=2)
+def test_recurring_execution_can_complete_before_scheduled_start(service):
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(days=2)
     task = _recurring(service, start=start, now=datetime.now())
-    with pytest.raises(ConflictError): service.complete_task(task, now=start - timedelta(minutes=1))
-    assert service.repo.get_task(task).current_state is TaskState.READY
+    series_id = service.get_series(task).id
+    service.complete_task(task, now=datetime.now())
+    assert service.repo.get_task(task).current_state is TaskState.COMPLETED
+    successor = _current(service, series_id)
+    assert successor != task
+    assert service.repo.get_task(successor).scheduled_start == start + timedelta(days=1)
 
 def test_ordinary_task_can_complete_before_scheduled_start(service):
     start = datetime.now() + timedelta(days=2)

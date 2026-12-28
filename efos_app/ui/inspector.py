@@ -798,15 +798,11 @@ class InspectorPanel(QFrame):
             complete = QPushButton("Complete task")
             complete.setProperty("variant", "primary")
             complete.setIcon(icon("check", "#FFFFFF", 14))
-            before_start = bool(task.is_recurring and task.scheduled_start is not None and datetime.now() < task.scheduled_start)
-            complete.setEnabled(status.ready and not before_start)
-            complete.setToolTip(
-                "A recurring execution cannot be completed before its scheduled start time."
-                if before_start
-                else "Complete this execution"
-            )
+            complete.setEnabled(status.ready)
+            complete.setToolTip("Complete this execution" if task.is_recurring else "Complete this task")
             complete.clicked.connect(lambda: self._complete_task(task.id))
             actions.addWidget(complete)
+
         actions.addStretch(1)
         if task.current_state.is_active:
             defer = QPushButton("Defer task")

@@ -344,6 +344,78 @@ def _advance_series(cur: Any, series_id: str, terminated_task_id: str, now: date
         return None
 
     successor = _insert_execution(cur, series, candidate)
+    cur.execute(
+        """
+        SELECT tp.task_id, t.name
+          FROM public.task_prerequisites tp
+          JOIN public.tasks t ON t.id = tp.task_id
+         WHERE tp.source_task_id = %s::uuid
+        """,
+        (terminated_task_id,),
+    )
+    for target_task_id, target_name in list(cur.fetchall()):
+        cur.execute(
+            """
+            INSERT INTO public.task_prerequisites (task_id, source_task_id, source_project_id)
+            SELECT %s::uuid, %s::uuid, NULL
+             WHERE NOT EXISTS (
+                SELECT 1 FROM public.task_prerequisites
+                 WHERE task_id = %s::uuid AND source_task_id = %s::uuid
+             )
+            """,
+            (target_task_id, successor, target_task_id, successor),
+        )
+        if cur.rowcount > 0:
+            _insert_event(
+                cur,
+                "dependency.added",
+                "task",
+                str(target_task_id),
+                f"Prerequisite inherited by successor: {series.template_name} → {target_name}",
+                {
+                    "dependency_type": "prerequisite",
+                    "source": NodeRef(NodeKind.TASK, successor).key,
+                    "target": NodeRef(NodeKind.TASK, str(target_task_id)).key,
+                    "reason": "recurrence succession",
+                },
+            )
+
+    cur.execute(
+        """
+        SELECT pp.project_id, p.name
+          FROM public.project_prerequisites pp
+          JOIN public.projects p ON p.id = pp.project_id
+         WHERE pp.source_task_id = %s::uuid
+        """,
+        (terminated_task_id,),
+    )
+    for target_project_id, target_name in list(cur.fetchall()):
+        cur.execute(
+            """
+            INSERT INTO public.project_prerequisites (project_id, source_task_id, source_project_id)
+            SELECT %s::uuid, %s::uuid, NULL
+             WHERE NOT EXISTS (
+                SELECT 1 FROM public.project_prerequisites
+                 WHERE project_id = %s::uuid AND source_task_id = %s::uuid
+             )
+            """,
+            (target_project_id, successor, target_project_id, successor),
+        )
+        if cur.rowcount > 0:
+            _insert_event(
+                cur,
+                "dependency.added",
+                "project",
+                str(target_project_id),
+                f"Prerequisite inherited by successor: {series.template_name} → {target_name}",
+                {
+                    "dependency_type": "prerequisite",
+                    "source": NodeRef(NodeKind.TASK, successor).key,
+                    "target": NodeRef(NodeKind.PROJECT, str(target_project_id)).key,
+                    "reason": "recurrence succession",
+                },
+            )
+
     following = next_occurrence(series, candidate)
     if following is not None and series.until_date is not None and following > series.until_date: following = None
     cur.execute(
