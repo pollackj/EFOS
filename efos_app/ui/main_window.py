@@ -884,7 +884,7 @@ class MainWindow(QMainWindow):
         for page in getattr(self, "pages", []):
             try: page.shutdown()
             except Exception: pass
-        for timer_name in ("_initial_probe_timer", "_initial_sync_timer", "_probe_timer", "_sync_timer"):
+        for timer_name in ("_clock_timer", "_initial_probe_timer", "_initial_sync_timer", "_probe_timer", "_sync_timer"):
             timer = getattr(self, timer_name, None)
             if timer is not None: timer.stop()
         probe = getattr(self, "_probe_worker", None)

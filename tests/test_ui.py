@@ -15,12 +15,24 @@ from efos_app.ui.settings_dialog import (CODE_TO_FONT_SCALE, FONT_SIZE_OPTIONS, 
                                          INSPECTOR_WIDTH_PRESETS, LANDING_VIEWS, nearest_inspector_width)
 from efos_app.ui.theme import (APPEARANCE_VALUES, c as theme_color, current_theme, current_theme_value, fs, preset_name, set_font_scale)
 from efos_app.ui.widgets import (PANE_GUTTER, PAGE_MARGIN, TOOLBAR_HEIGHT, GreenCheckBox, MetricCard)
+import pytest
 
 def _labels(widget) -> list[str]:  # type: ignore[no-untyped-def]
     return [label.text() for label in widget.findChildren(QLabel)]
 
 def _buttons(widget) -> list[str]:  # type: ignore[no-untyped-def]
     return [button.text() for button in widget.findChildren(QPushButton)]
+
+@pytest.fixture(autouse=True)
+def _cleanup_windows(qapp):
+    yield
+    QTest.qWait(40)
+    qapp.processEvents()
+    for widget in list(qapp.topLevelWidgets()):
+        if isinstance(widget, MainWindow):
+            widget.close()
+            widget.deleteLater()
+    qapp.processEvents()
 
 def _window(service, qapp, name: str = "layout.json") -> MainWindow:
     store = LayoutStore(service.config.data_dir / f"ui_{name}", service.config.db_display)

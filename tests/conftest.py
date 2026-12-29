@@ -86,3 +86,13 @@ def google_offline(monkeypatch):
     def _denied(self): raise AuthenticationRequiredError("Google Calendar credentials are disabled in the test suite.")
 
     monkeypatch.setattr(GoogleOAuthClient, "access_token", _denied)
+
+@pytest.fixture(autouse=True)
+def headless_window_guards(monkeypatch):
+    """Prevent background DB probe threads and DWM title-bar calls during offscreen tests."""
+    from efos_app.ui import main_window, theme
+
+    monkeypatch.setattr(main_window.MainWindow, "_probe_connection", lambda self: None)
+    monkeypatch.setattr(theme, "enable_native_title_bar", lambda window: None)
+    monkeypatch.setattr(main_window, "enable_native_title_bar", lambda window: None)
+
