@@ -28,9 +28,10 @@ required at runtime.
   Auto-layout prioritizes branches without direct or upstream Preconditions,
   then branches with Preconditions, ordering each group by creation time
   (oldest first). Projects take precedence among sinks within each group.
-  Standalone entities are arranged separately on the right. Canvas controls
-  include Find node… autocomplete, layout direction (From start or To finish),
-  auto-layout, fit, zoom, and a dependency guide.
+  Standalone entities are arranged separately on the left in Tasks → Projects →
+  Conditions columns, with connected dependency chains to their right. Canvas
+  controls include Find node… autocomplete, layout direction (From start or
+  To finish), auto-layout, fit, zoom, and a dependency guide.
 - **Independent Inspectors & Timing Drawer** — the Dashboard and Registry
   maintain independent Inspector selections, with Conditions being the only
   entities appearing in both workspaces. Each Inspector supports a draggable
