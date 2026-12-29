@@ -21,9 +21,9 @@ from .theme import c, fs, state_color, task_age_color
 
 NODE_WIDTH = 252.0
 NODE_HEIGHT = 124.0
-NODE_GAP_X = 92.0
+NODE_GAP_X = 82.0
 NODE_GAP_Y = 36.0
-COLUMN_GAP = 92.0
+COLUMN_GAP = 82.0
 
 KIND_COLOR = {NodeKind.TASK: "task", NodeKind.PROJECT: "project", NodeKind.CONDITION: "condition"}
 KIND_ICON = {NodeKind.TASK: "task", NodeKind.PROJECT: "project", NodeKind.CONDITION: "condition"}
@@ -620,7 +620,25 @@ class FlowScene(QGraphicsScene):
         step_x = NODE_WIDTH + COLUMN_GAP
         step_y = NODE_HEIGHT + NODE_GAP_Y
 
-        # Place each sink cluster top-to-bottom, centering targets on their upstream block
+        # 1. Standalone columns on the left (Tasks -> Projects -> Conditions)
+        current_x = left_margin
+        if standalone_tasks:
+            for index, ref in enumerate(sorted(standalone_tasks, key=_node_sort_key)):
+                positions[ref.key] = (current_x, top_margin + index * step_y)
+            current_x += step_x
+
+        if standalone_projects:
+            for index, ref in enumerate(sorted(standalone_projects, key=_node_sort_key)):
+                positions[ref.key] = (current_x, top_margin + index * step_y)
+            current_x += step_x
+
+        if standalone_conditions:
+            for index, ref in enumerate(sorted(standalone_conditions, key=_node_sort_key)):
+                positions[ref.key] = (current_x, top_margin + index * step_y)
+            current_x += step_x
+
+        # 2. Connected chains on the right
+        chain_start_x = current_x
         placed: set[NodeRef] = set()
         cursor_y = top_margin
 
@@ -628,7 +646,7 @@ class FlowScene(QGraphicsScene):
             nonlocal cursor_y
             placed.add(node)
             col = node_col.get(node, 0)
-            x = left_margin + col * step_x
+            x = chain_start_x + col * step_x
             unplaced_preds = [p for p in incoming.get(node, []) if p not in placed]
             if not unplaced_preds:
                 y = cursor_y
@@ -648,27 +666,12 @@ class FlowScene(QGraphicsScene):
         for ref in sorted(chain_refs, key=_node_sort_key):
             if ref not in placed: _place_subtree(ref)
 
-        max_chain_x = max((pos[0] for pos in positions.values()), default=left_margin - step_x)
-
-        # Standalone items on the right
-        standalone_start_x = max_chain_x + step_x + 80.0
-        for index, ref in enumerate(sorted(standalone_tasks, key=_node_sort_key)):
-            positions[ref.key] = (standalone_start_x, top_margin + index * step_y)
-
-        project_x = standalone_start_x + step_x + 40.0
-        for index, ref in enumerate(sorted(standalone_projects, key=_node_sort_key)):
-            positions[ref.key] = (project_x, top_margin + index * step_y)
-
-        cond_x = standalone_start_x
-        cond_y = top_margin + len(standalone_tasks) * step_y + (60.0 if standalone_tasks else 0.0)
-        for index, ref in enumerate(sorted(standalone_conditions, key=_node_sort_key)):
-            positions[ref.key] = (cond_x, cond_y + index * step_y)
-
         return positions
 
     def _new_node_position(self, ref: NodeRef, existing: dict[str, tuple[float, float]]) -> tuple[float, float]:
         kind_positions = [(key, pos) for key, pos in existing.items() if key.split(":", 1)[0] == ref.kind.value]
-        base_x = {NodeKind.CONDITION: 40.0, NodeKind.TASK: 420.0, NodeKind.PROJECT: 800.0}[ref.kind]
+        col_step = NODE_WIDTH + COLUMN_GAP
+        base_x = {NodeKind.TASK: 40.0, NodeKind.PROJECT: 40.0 + col_step, NodeKind.CONDITION: 40.0 + col_step * 2}[ref.kind]
         if kind_positions:
             base_x = min(pos[0] for _, pos in kind_positions)
             y = max(pos[1] for _, pos in kind_positions) + NODE_HEIGHT + NODE_GAP_Y
@@ -791,7 +794,7 @@ class FlowView(QGraphicsView):
             | QPainter.RenderHint.SmoothPixmapTransform
         )
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.BoundingRectViewportUpdate)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -908,7 +911,7 @@ class FlowView(QGraphicsView):
             self.resetTransform()
             self._zoom = 1.0
             return
-        self.fitInView(rect.adjusted(-90, -80, 110, 100), Qt.AspectRatioMode.KeepAspectRatio)
+        self.fitInView(rect.adjusted(-100, -80, 100, 100), Qt.AspectRatioMode.KeepAspectRatio)
         self._zoom = self.transform().m11()
         if self._zoom > 1.0:
             self.resetTransform()
